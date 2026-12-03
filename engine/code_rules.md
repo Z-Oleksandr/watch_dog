@@ -547,6 +547,8 @@ Places where the current code does not yet meet these rules. Fix them opportunis
 6. **No `#![forbid(unsafe_code)]`** at the crate root ([§16](#16-security)).
 7. **Committed runtime data**: `engine/log_2024-12-28_*.json` are old recorded logs in the source tree ([§20](#20-version-control--releases), rule 4).
 8. **Log retention**: nothing limits the number or total size of files in `LOG_DIR`.
+9. **Unmaintained `chrono`**: RUSTSEC-2026-0543 covers every version and suggests `jiff` or `time`. It has no known vulnerability. Replace it in `logging` and `logfiles::recorder` as its own change, keeping the timestamp formats ([§18](#18-dependencies--toolchain), rule 1).
+10. **Yanked `pin-project-lite` 0.2.16** in `Cargo.lock`: it has no known vulnerability. Run `cargo update -p pin-project-lite` once 0.2.19 is 7 days old, from 2026-12-09. Dependabot's version updates do not cover transitive crates ([§18](#18-dependencies--toolchain)).
 
 ---
 
