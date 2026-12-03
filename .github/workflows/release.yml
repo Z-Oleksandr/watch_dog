@@ -73,10 +73,11 @@ jobs:
           restore-keys: cargo-release-${{ runner.os }}-
 
       - name: Set version ${{ needs.version.outputs.version }}
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
-          V="${{ needs.version.outputs.version }}"
-          perl -pi -e "s/^version = \".*\"/version = \"$V\"/" Cargo.toml
-          perl -0pi -e "s/(name = \"engine\"\r?\nversion = \")[^\"]+/\${1}$V/" Cargo.lock
+          perl -pi -e "s/^version = \".*\"/version = \"$VERSION\"/" Cargo.toml
+          perl -0pi -e "s/(name = \"engine\"\r?\nversion = \")[^\"]+/\${1}$VERSION/" Cargo.lock
 
       - name: Build release binary
         run: cargo build --release --locked
@@ -104,9 +105,11 @@ jobs:
 
       - name: Build dist
         working-directory: front_panel
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           npm ci
-          npm version "${{ needs.version.outputs.version }}" --no-git-tag-version
+          npm version "$VERSION" --no-git-tag-version
           npm run build
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -121,6 +124,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -132,12 +137,10 @@ jobs:
 
       - name: Assemble release assets
         run: |
-          V="${{ needs.version.outputs.version }}"
-
-          perl -pi -e "s/^version = \".*\"/version = \"$V\"/" engine/Cargo.toml
-          perl -0pi -e "s/(name = \"engine\"\r?\nversion = \")[^\"]+/\${1}$V/" engine/Cargo.lock
-          (cd front_panel && npm version "$V" --no-git-tag-version)
-          npm version "$V" --no-git-tag-version
+          perl -pi -e "s/^version = \".*\"/version = \"$VERSION\"/" engine/Cargo.toml
+          perl -0pi -e "s/(name = \"engine\"\r?\nversion = \")[^\"]+/\${1}$VERSION/" engine/Cargo.lock
+          (cd front_panel && npm version "$VERSION" --no-git-tag-version)
+          npm version "$VERSION" --no-git-tag-version
 
           mkdir -p engine/app_linux engine/app_windows engine/app_macos front_panel/dist
           install -m 755 artifacts/engine-linux-x86_64/engine engine/app_linux/engine
@@ -151,11 +154,11 @@ jobs:
             --exclude 'node_modules' --exclude 'engine/target' \
             --exclude 'logs' --exclude 'out' --exclude 'staging' \
             ./ staging/watch_dog/
-          tar -czf "out/watch_dog-v${V}-full.tar.gz" -C staging watch_dog
+          tar -czf "out/watch_dog-v${VERSION}-full.tar.gz" -C staging watch_dog
 
-          tar -czf "out/engine-linux-x86_64-v${V}.tar.gz" -C engine/app_linux engine
-          tar -czf "out/engine-macos-arm64-v${V}.tar.gz" -C engine/app_macos engine
-          (cd engine/app_windows && zip -q "../../out/engine-windows-x86_64-v${V}.zip" engine.exe)
+          tar -czf "out/engine-linux-x86_64-v${VERSION}.tar.gz" -C engine/app_linux engine
+          tar -czf "out/engine-macos-arm64-v${VERSION}.tar.gz" -C engine/app_macos engine
+          (cd engine/app_windows && zip -q "../../out/engine-windows-x86_64-v${VERSION}.zip" engine.exe)
 
           (cd out && sha256sum ./* > SHA256SUMS)
 
@@ -163,9 +166,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          V="${{ needs.version.outputs.version }}"
-          gh release create "v${V}" \
+          gh release create "v${VERSION}" \
             --target "$GITHUB_SHA" \
-            --title "v${V}" \
+            --title "v${VERSION}" \
             --notes-file artifacts/changelog/CHANGELOG_BODY.md \
             out/*
