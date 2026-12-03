@@ -72,10 +72,10 @@ Published tags and releases are never moved or deleted.
 
 ## CI
 
-Both workflows run on every PR, on every push to `main` and on demand. Every job
-fails on a finding, but GitHub only blocks a merge on checks that are marked as
-required in the `protect main` ruleset, so all of these belong there. The release
-workflow does not wait for them.
+Both workflows run on every PR into `main` or `demo_app`, on every push to `main`
+and on demand. Every job fails on a finding, but GitHub only blocks a merge on
+checks that are marked as required in the `protect main` ruleset, so all of these
+belong there. The release workflow does not wait for them.
 
 | Check | Runs | Locally |
 | --- | --- | --- |

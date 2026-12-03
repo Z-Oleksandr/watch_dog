@@ -782,7 +782,7 @@ Tests live next to the code as `*.test.js` and run with Vitest. New code that fi
 3. **No timers in tests.** Use fake timers (`vi.useFakeTimers()`) for backoff and animation logic. A test that sleeps 5 s is broken.
 4. **No network in unit tests.** The transport is tested with an injected fake socket that exposes `readyState`, `send`, and event dispatch.
 5. **Fixtures for every frame type** live in `test/fixtures/frames/` and are the canonical examples of the protocol. When the engine changes a frame, the fixture changes in the same PR.
-6. **CI runs** `lint`, `format:check`, `test`, `build`, and the dependency audits on every PR. Build size budget failure is a CI failure.
+6. **CI runs** `lint`, `format:check`, `test`, `build`, and the dependency audits on every PR into `main` or `demo_app`. Build size budget failure is a CI failure.
 7. **Run tests before every commit.**
 
 ---
