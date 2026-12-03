@@ -2,6 +2,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import zlib from "node:zlib";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -75,6 +76,17 @@ describe("createApp", () => {
         expect((await fetch(`${baseUrl}/.secret`)).status).toBe(404);
         expect((await fetch(`${baseUrl}/server/index.js`)).status).toBe(404);
         expect((await fetch(`${baseUrl}/src/main.js`)).status).toBe(404);
+    });
+
+    it("never_parses_request_bodies", async () => {
+        const malformedJson = zlib.gzipSync("{");
+        const trailingBytes = Buffer.from("trailing");
+        const res = await fetch(`${baseUrl}/health`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "Content-Encoding": "gzip" },
+            body: Buffer.concat([malformedJson, trailingBytes]),
+        });
+        expect(res.status).toBe(404);
     });
 
     it("returns_json_for_unknown_paths", async () => {
