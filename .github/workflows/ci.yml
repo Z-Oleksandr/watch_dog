@@ -26,6 +26,7 @@ jobs:
           persist-credentials: false
 
       - name: Restore cargo cache
+        id: cargo-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -52,7 +53,7 @@ jobs:
 
       # Pull requests only read the cache, so they cannot evict or replace main's.
       - name: Save cargo cache
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -97,8 +98,14 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: front_panel/.nvmrc
-          cache: npm
-          cache-dependency-path: front_panel/package-lock.json
+
+      - name: Restore npm cache
+        id: npm-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('front_panel/package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-
 
       - name: Install
         run: npm ci
@@ -121,6 +128,13 @@ jobs:
 
       - name: Build website demo
         run: npm run build:demo -- --env publicPath=/watch_dog/
+
+      - name: Save npm cache
+        if: github.ref == 'refs/heads/main' && steps.npm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('front_panel/package-lock.json') }}
 
   release-scripts:
     runs-on: ubuntu-latest
