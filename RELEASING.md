@@ -53,10 +53,69 @@ Version numbers in `engine/Cargo.toml`, `package.json` and `front_panel/package.
 are injected at build time from the computed version; the git tag is the source of
 truth. Engine binaries are not committed to the repository.
 
+## Merging
+
+- **Merge commit (preferred for multi-commit PRs):** every commit lands on `main`
+  and can be reverted on its own.
+- **Squash:** also computes the right version, as described above, but the PR can
+  then only be reverted as a whole.
+
+## Rolling back
+
+Published tags and releases are never moved or deleted.
+
+1. Reinstall the previous `watch_dog-vX.Y.Z-full.tar.gz` from
+   [Releases](https://github.com/Z-Oleksandr/watch_dog/releases) and run
+   `npm ci --omit=dev` in `front_panel/`.
+2. Revert the faulty commit with a `fix: ...` message. Git's default
+   `Revert "..."` subject does not trigger a release.
+
 ## CI
 
-`.github/workflows/ci.yml` runs on every PR and push to `main`: engine
-`cargo build` + `cargo test` (blocking) with `fmt`/`clippy` advisories, and for
-the front panel ESLint, Prettier, Vitest, the webpack production build and
-`npm audit` on runtime dependencies (all blocking), plus ShellCheck and the
-version computation tests for `scripts/` (blocking).
+Both workflows run on every PR, on every push to `main` and on demand. All jobs
+are blocking.
+
+| Check | Runs | Locally |
+| --- | --- | --- |
+| `engine` | rustfmt, Clippy, build, tests | in `engine/`: `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` |
+| `engine-check (windows-latest)`, `engine-check (macos-latest)` | type-check for the other two release platforms | `cargo check --locked --all-targets` on that platform |
+| `frontend` | ESLint, Prettier, Vitest, production and demo builds | in `front_panel/`: `npm run check`, `npm run build`, `npm run build:demo` |
+| `release-scripts` | ShellCheck, version computation tests | `shellcheck scripts/*.sh`, `scripts/test_compute_version.sh` |
+| `audit-npm` | high and critical advisories in shipped packages, critical ones anywhere | in `front_panel/`: `npm audit --omit=dev --audit-level=high`, `npm audit --audit-level=critical` |
+| `audit-cargo` | vulnerable and unsound crates; unmaintained and yanked ones are only reported | in `engine/`: `cargo audit --deny unsound` |
+
+The audits (`.github/workflows/audit.yml`) also run daily, because advisories are
+published between pushes. GitHub disables schedules in public repositories after
+60 days without activity; Dependabot alerts cover that gap.
+
+The Rust version is pinned in `engine/rust-toolchain.toml` for CI and releases,
+and the Node version in `front_panel/.nvmrc`. Generate `package-lock.json` with
+npm 11: npm 10 drops the `libc` fields of platform-specific packages.
+
+### Accepting an advisory that has no fix yet
+
+- **Rust:** add the ID to `engine/.cargo/audit.toml` with the reason and a review
+  date:
+
+  ```toml
+  [advisories]
+  ignore = [
+      "RUSTSEC-0000-0000", # not reachable: <reason>; review by YYYY-MM-DD
+  ]
+  ```
+
+- **npm:** `npm audit` has no ignore list. Force a patched version through
+  `overrides` in `front_panel/package.json`. If no patched version exists, an
+  admin merges past the check and records the reason and a review date in the PR.
+
+## Dependabot
+
+`.github/dependabot.yml` opens weekly PRs for npm, cargo, the Rust toolchain and
+GitHub Actions, once a version is 7 days old. Security fixes are not delayed.
+
+- `fix(deps)` PRs update shipped code, so merging one publishes a patch release.
+  `chore(deps)`, `chore(deps-dev)` and `ci(deps)` PRs do not release.
+- Only the subject of a Dependabot commit counts towards the version. Its body can
+  quote upstream release notes.
+- Major updates, and minor updates of shipped packages, arrive as separate PRs. Read
+  the changelog and try the panel before merging them.
