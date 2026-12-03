@@ -72,8 +72,10 @@ Published tags and releases are never moved or deleted.
 
 ## CI
 
-Both workflows run on every PR, on every push to `main` and on demand. All jobs
-are blocking.
+Both workflows run on every PR, on every push to `main` and on demand. Every job
+fails on a finding, but GitHub only blocks a merge on checks that are marked as
+required in the `protect main` ruleset, so all of these belong there. The release
+workflow does not wait for them.
 
 | Check | Runs | Locally |
 | --- | --- | --- |
@@ -86,7 +88,7 @@ are blocking.
 
 The audits (`.github/workflows/audit.yml`) also run daily, because advisories are
 published between pushes. GitHub disables schedules in public repositories after
-60 days without activity; Dependabot alerts cover that gap.
+60 days without activity; Dependabot alerts cover that gap when they are enabled.
 
 The Rust version is pinned in `engine/rust-toolchain.toml` for CI and releases,
 and the Node version in `front_panel/.nvmrc`. Generate `package-lock.json` with
@@ -111,11 +113,14 @@ npm 11: npm 10 drops the `libc` fields of platform-specific packages.
 ## Dependabot
 
 `.github/dependabot.yml` opens weekly PRs for npm, cargo, the Rust toolchain and
-GitHub Actions, once a version is 7 days old. Security fixes are not delayed.
+GitHub Actions, once a version is 7 days old. Security fixes are not delayed, but
+they need *Dependabot alerts* and *Dependabot security updates* enabled under
+Settings → Advanced Security; the file alone does not turn them on.
 
 - `fix(deps)` PRs update shipped code, so merging one publishes a patch release.
   `chore(deps)`, `chore(deps-dev)` and `ci(deps)` PRs do not release.
 - Only the subject of a Dependabot commit counts towards the version. Its body can
-  quote upstream release notes.
+  quote upstream release notes. If you add your own commits to a Dependabot PR, use
+  a merge commit so that they count too.
 - Major updates, and minor updates of shipped packages, arrive as separate PRs. Read
   the changelog and try the panel before merging them.
