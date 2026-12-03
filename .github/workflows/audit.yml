@@ -3,6 +3,7 @@ name: Audit
 # Runs daily because advisories are published between pushes.
 on:
   pull_request:
+    branches: [main, demo_app]
   push:
     branches: [main]
   schedule:
