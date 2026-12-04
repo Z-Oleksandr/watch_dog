@@ -29,6 +29,11 @@ commit() {
     git -C "$repo" commit -q --allow-empty --cleanup=verbatim -m "$1"
 }
 
+dependabot_commit() {
+    git -C "$repo" commit -q --allow-empty --cleanup=verbatim \
+        --author="dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>" -m "$1"
+}
+
 tag() {
     git -C "$repo" tag "$1"
 }
@@ -226,6 +231,61 @@ new_repo "BREAKING CHANGE mentioned mid-line is not a footer"
 commit "initial"; tag v2.1.0
 commit "docs: explain when to write BREAKING CHANGE: in a footer"$'\n\n'"Use BREAKING CHANGE: only for real breaks."
 expect false 2.1.0
+
+# --- Dependabot commits -------------------------------------------------------
+
+dependabot_metadata=$(cat <<'EOF'
+Bumps the npm-production group with 2 updates: [express](https://github.com/expressjs/express) and [chart.js](https://github.com/chartjs/Chart.js).
+
+
+Updates `express` from 4.22.3 to 4.22.4
+- [Release notes](https://github.com/expressjs/express/releases)
+- [Commits](https://github.com/expressjs/express/compare/v4.22.3...v4.22.4)
+
+Updates `chart.js` from 4.5.1 to 4.5.2
+- [Release notes](https://github.com/chartjs/Chart.js/releases)
+- [Commits](https://github.com/chartjs/Chart.js/compare/v4.5.1...v4.5.2)
+
+---
+updated-dependencies:
+- dependency-name: express
+  dependency-version: 4.22.4
+  dependency-type: direct:production
+  update-type: version-update:semver-patch
+  dependency-group: npm-production
+...
+
+Signed-off-by: dependabot[bot] <support@github.com>
+EOF
+)
+
+upstream_release_notes=$(cat <<'EOF'
+Release notes
+- feat: add a streaming parser
+* fix!: reject unsafe input
+BREAKING CHANGE: the callback API was removed
+EOF
+)
+
+new_repo "Dependabot runtime update is a patch"
+commit "initial"; tag v2.1.0
+dependabot_commit "fix(deps): bump the npm-production group with 2 updates (#30)"$'\n\n'"$dependabot_metadata"
+expect true 2.1.1 "- fix(deps): bump the npm-production group with 2 updates (#30)"
+
+new_repo "Dependabot dev update does not release"
+commit "initial"; tag v2.1.0
+dependabot_commit "chore(deps-dev): bump the npm-development group (#31)"$'\n\n'"$dependabot_metadata"
+expect false 2.1.0 "!###"
+
+new_repo "upstream release notes in a Dependabot body are ignored"
+commit "initial"; tag v2.1.0
+dependabot_commit "fix(deps): bump express from 4.22.3 to 4.22.4 (#32)"$'\n\n'"$upstream_release_notes"
+expect true 2.1.1 "- fix(deps): bump express" "!### Breaking changes" "!### Features"
+
+new_repo "the same body from a person still counts"
+commit "initial"; tag v2.1.0
+commit "fix(deps): bump express from 4.22.3 to 4.22.4 (#33)"$'\n\n'"$upstream_release_notes"
+expect true 3.0.0 "### Breaking changes" "### Features"
 
 # --- output plumbing ----------------------------------------------------------
 

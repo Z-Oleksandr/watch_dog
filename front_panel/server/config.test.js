@@ -23,6 +23,14 @@ describe("loadConfig", () => {
         expect(() => loadConfig({ FRONT_PANEL_PORT: "abc" })).toThrow(ConfigError);
     });
 
+    it("accepts_port_zero_for_listening", () => {
+        expect(loadConfig({ FRONT_PANEL_PORT: "0" }).port).toBe(0);
+    });
+
+    it("rejects_port_zero_as_engine_target", () => {
+        expect(() => loadConfig({ ENGINE_ADDR: "127.0.0.1:0" })).toThrow(ConfigError);
+    });
+
     it("rejects_a_bind_address_as_engine_target", () => {
         expect(() => loadConfig({ ENGINE_ADDR: "0.0.0.0:8999" })).toThrow(/bind address/);
         expect(() => loadConfig({ ENGINE_ADDR: "[::]:8999" })).toThrow(/bind address/);

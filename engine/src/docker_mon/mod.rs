@@ -73,7 +73,7 @@ impl DockerMonitor {
         monitor
     }
 
-    fn unavailable() -> Self {
+    pub(crate) fn unavailable() -> Self {
         Self {
             client: None,
             version: DOCKER_UNAVAILABLE.to_string(),

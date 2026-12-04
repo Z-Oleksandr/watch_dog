@@ -3,6 +3,8 @@
 # A commit counts through its subject and through every "* <type>: ..." bullet
 # in its body. GitHub lists the original commits that way in a squash merge, so
 # a PR squashed under a non-conventional title ("Feat/foo (#14)") still bumps.
+# Commits authored by Dependabot count through their subject only, because their
+# bodies can quote upstream release notes.
 # Outputs (to $GITHUB_OUTPUT if set, else stdout):
 #   should_release=true|false
 #   version=X.Y.Z
@@ -19,6 +21,7 @@ HEADER_RE='^([A-Za-z]+)(\([^)]*\))?(!)?:'
 BULLET_RE='^[*-][[:space:]]+(.+)$'
 # Footer token at the start of a line, per the spec ("BREAKING-CHANGE" is a synonym).
 BREAKING_FOOTER_RE='^BREAKING[ -]CHANGE:'
+DEPENDABOT_EMAIL_SUFFIX='dependabot[bot]@users.noreply.github.com'
 
 last_tag=$(git describe --tags --abbrev=0 --match "v*" 2>/dev/null || true)
 if [ -n "$last_tag" ]; then
@@ -62,6 +65,11 @@ while IFS= read -r hash; do
     body=$(git log -1 --format=%b "$hash")
 
     classify "${subject%$'\r'}"
+
+    author_email=$(git log -1 --format=%ae "$hash")
+    if [[ "$author_email" == *"$DEPENDABOT_EMAIL_SUFFIX" ]]; then
+        continue
+    fi
 
     while IFS= read -r line; do
         line=${line%$'\r'}

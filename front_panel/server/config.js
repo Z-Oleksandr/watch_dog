@@ -9,7 +9,7 @@ const path = require("path");
  *
  * | Variable           | Default          | Purpose                          |
  * | ------------------ | ---------------- | -------------------------------- |
- * | FRONT_PANEL_PORT   | 9000             | HTTP listen port                 |
+ * | FRONT_PANEL_PORT   | 9000             | HTTP listen port, 0 for any free |
  * | FRONT_PANEL_BIND   | 0.0.0.0          | Listen address                   |
  * | ENGINE_ADDR        | 127.0.0.1:8999   | WebSocket proxy target host:port |
  * | FRONT_PANEL_LOG    | info             | off|error|warn|info|debug        |
@@ -42,10 +42,15 @@ function readString(env, key, fallback) {
     return raw.trim();
 }
 
-function parsePort(raw, key) {
+/**
+ * @param {string} raw
+ * @param {string} key Variable name used in the error message.
+ * @param {number} [min] Lowest accepted port; 0 is only meaningful for listening.
+ */
+function parsePort(raw, key, min = 1) {
     const port = Number(raw);
-    if (!Number.isInteger(port) || port < 1 || port > 65535) {
-        throw new ConfigError(`${key} must be an integer between 1 and 65535, got "${raw}"`);
+    if (!Number.isInteger(port) || port < min || port > 65535) {
+        throw new ConfigError(`${key} must be an integer between ${min} and 65535, got "${raw}"`);
     }
     return port;
 }
@@ -77,7 +82,8 @@ function parseEngineAddr(raw) {
 function loadConfig(env = process.env) {
     const port = parsePort(
         readString(env, "FRONT_PANEL_PORT", String(DEFAULTS.port)),
-        "FRONT_PANEL_PORT"
+        "FRONT_PANEL_PORT",
+        0
     );
     const bind = readString(env, "FRONT_PANEL_BIND", DEFAULTS.bind);
     const engine = parseEngineAddr(readString(env, "ENGINE_ADDR", DEFAULTS.engineAddr));

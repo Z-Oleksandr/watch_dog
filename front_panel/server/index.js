@@ -41,7 +41,7 @@ function main() {
 
     server.listen(config.port, config.bind, () => {
         log.info("server", "front_panel listening", {
-            url: `http://${config.bind}:${config.port}`,
+            url: `http://${config.bind}:${server.address().port}`,
             engine: config.engine.url,
         });
     });
