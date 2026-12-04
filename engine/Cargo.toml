@@ -16,5 +16,5 @@ log = { version = "0.4", features = ["std"] }
 chrono = "0.4.39"
 walkdir = "2.5.0"
 which = "7.0.1"
-bollard = "0.18.1"
+bollard = "0.21.1"
 tokio-util = { version = "0.7.15", features = ["rt"] }
