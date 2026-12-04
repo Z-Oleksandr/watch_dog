@@ -32,11 +32,10 @@ pub async fn handle(raw_stream: TcpStream, addr: SocketAddr, ctx: Arc<AppContext
         }
     };
 
-    let ws_config = WebSocketConfig {
-        max_message_size: Some(config::MAX_MESSAGE_SIZE),
-        max_frame_size: Some(config::MAX_MESSAGE_SIZE),
-        ..Default::default()
-    };
+    let ws_config = WebSocketConfig::default()
+        .read_buffer_size(config::READ_BUFFER_SIZE)
+        .max_message_size(Some(config::MAX_MESSAGE_SIZE))
+        .max_frame_size(Some(config::MAX_MESSAGE_SIZE));
 
     let ws_stream = match accept_async_with_config(raw_stream, Some(ws_config)).await {
         Ok(ws_stream) => ws_stream,
@@ -318,7 +317,7 @@ mod tests {
     fn container_request(size: usize) -> Message {
         let request = r#"{"type":"get_containers","message":0}"#;
         let padding = " ".repeat(size - request.len());
-        Message::Text(format!("{request}{padding}"))
+        Message::text(format!("{request}{padding}"))
     }
 
     #[tokio::test]
