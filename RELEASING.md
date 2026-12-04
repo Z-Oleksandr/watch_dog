@@ -124,3 +124,5 @@ Settings → Advanced Security; the file alone does not turn them on.
   a merge commit so that they count too.
 - Major updates, and minor updates of shipped packages, arrive as separate PRs. Read
   the changelog and try the panel before merging them.
+- `ignore` entries in the file hold back versions that do not fit this project, each
+  with its reason. They do not affect security updates.
