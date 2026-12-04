@@ -63,6 +63,10 @@ pub const MAX_MISSED_PONGS: u32 = 3;
 /// JSON object, so this is generous.
 pub const MAX_MESSAGE_SIZE: usize = 64 * 1024;
 
+/// Read buffer allocated up front for every connection. Requests are small, so
+/// the library's 128 KiB default would only cost memory.
+pub const READ_BUFFER_SIZE: usize = 4 * 1024;
+
 /// Upper bound on concurrent WebSocket connections.
 pub const MAX_CONNECTIONS: usize = 32;
 

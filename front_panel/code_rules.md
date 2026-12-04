@@ -145,7 +145,7 @@ Wire field names are `snake_case` because the engine serializes them that way. E
 ### Modules
 
 1. ES modules only. Named exports only; no `export default` (it defeats grep and rename tooling).
-2. Import what you use: `import { Box3, Clock } from "three"`, not `import * as THREE`. Namespace imports block tree-shaking of a 600 KB library.
+2. Import what you use: `import { Box3, Timer } from "three"`, not `import * as THREE`. Namespace imports block tree-shaking of a 600 KB library.
 3. `chart.js/auto` registers every controller, scale, and plugin. Register only what the chart uses (`LineController`, `LinearScale`, `CategoryScale`, `PointElement`, `LineElement`, `Legend`, `Tooltip`).
 4. No side effects at import time beyond constant definitions. A module that queries the DOM and instantiates a class the moment it is imported (`const display2 = new Display2(...)`) makes import order a hidden dependency and makes the module untestable. Export a factory or an `init()` and call it from the entry point.
 
@@ -839,11 +839,7 @@ What remains, ordered by value:
 4. **System info layout at narrow widths.** The "specifications" plaque overlaps
    the first row of the right column below ~900 px; the columns should start
    below the plaque.
-5. **Bundle size.** The entry bundle is ~640 KB minified (~160 KB gzipped),
-   almost all of it three.js. Chart.js is already a lazy chunk. Loading the
-   control panel as a second lazy chunk would let the gauges paint before
-   three.js downloads.
-6. **Container channel 0.** The wire convention gives container 0 the same
+5. **Container channel 0.** The wire convention gives container 0 the same
    `data_type` as the topology frame. The dispatcher disambiguates by
    `log_line`; a future protocol revision should give streams their own
    `data_type` and carry the channel as a field.

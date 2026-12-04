@@ -23,6 +23,10 @@ updates:
       npm-development:
         dependency-type: development
         update-types: [minor, patch]
+    # The types have to match the Node version the host runs on (.nvmrc).
+    ignore:
+      - dependency-name: "@types/node"
+        update-types: [version-update:semver-major]
 
   - package-ecosystem: cargo
     directory: /engine
@@ -39,6 +43,11 @@ updates:
       cargo:
         patterns: ["*"]
         update-types: [patch]
+    # Newer sysinfo versions merge sensors that share a label, which hides all but
+    # one of several identical drives or memory modules (engine/code_rules.md, 22).
+    ignore:
+      - dependency-name: sysinfo
+        update-types: [version-update:semver-minor, version-update:semver-major]
 
   - package-ecosystem: rust-toolchain
     directory: /engine

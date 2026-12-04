@@ -277,6 +277,7 @@ Every resource driven by clients has an explicit upper bound defined in `config.
 | --- | --- | --- |
 | Concurrent connections | `MAX_CONNECTIONS` (32) | `Semaphore::try_acquire_owned`; excess refused before the handshake |
 | Inbound message / frame size | `MAX_MESSAGE_SIZE` (64 KiB) | `WebSocketConfig` |
+| Read buffer per connection | `READ_BUFFER_SIZE` (4 KiB) | `WebSocketConfig`; allocated up front |
 | Outbound stats backlog per client | `BROADCAST_CAPACITY` (100) | `broadcast` channel drops oldest frames |
 | Slow-consumer tolerance | `MAX_LAG_EVENTS` (3) | Connection closed after repeated lag |
 | Blocked send | `SEND_TIMEOUT` (30 s) | Lock acquisition and each send are timed out |
@@ -549,6 +550,7 @@ Places where the current code does not yet meet these rules. Fix them opportunis
 8. **Log retention**: nothing limits the number or total size of files in `LOG_DIR`.
 9. **Unmaintained `chrono`**: RUSTSEC-2026-0543 covers every version and suggests `jiff` or `time`. It has no known vulnerability. Replace it in `logging` and `logfiles::recorder` as its own change, keeping the timestamp formats ([§18](#18-dependencies--toolchain), rule 1).
 10. **Yanked `pin-project-lite` 0.2.16** in `Cargo.lock`: it has no known vulnerability. Run `cargo update -p pin-project-lite` once 0.2.19 is 7 days old, from 2026-12-09. Dependabot's version updates do not cover transitive crates ([§18](#18-dependencies--toolchain)).
+11. **`sysinfo` is held at 0.32**: from 0.33 on it merges temperature sensors that share a label, so of two identical NVMe drives only one is read and an overheating one can go unnoticed. `Components::refresh` and `Disks::refresh` also re-enumerate there, which [§10](#10-hardware-topology--measurements) forbids. Before upgrading, read the Linux hwmon sensors directly and refresh the remaining `Disk` and `Component` entries one by one. Dependabot ignores these versions until then.
 
 ---
 

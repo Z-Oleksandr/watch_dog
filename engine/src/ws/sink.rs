@@ -9,7 +9,8 @@ use tokio::sync::Mutex;
 use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
-use tokio_tungstenite::{tungstenite::protocol::Message, WebSocketStream};
+use tokio_tungstenite::tungstenite::{Bytes, Message};
+use tokio_tungstenite::WebSocketStream;
 
 use crate::config;
 
@@ -41,11 +42,11 @@ impl ConnectionSink {
     /// Sends a text frame. Returns `false` once the connection is unusable, at
     /// which point callers should stop producing for it.
     pub async fn send_text(&self, text: String) -> bool {
-        self.send(Message::Text(text), "text").await
+        self.send(Message::text(text), "text").await
     }
 
     pub async fn send_ping(&self) -> bool {
-        self.send(Message::Ping(Vec::new()), "ping").await
+        self.send(Message::Ping(Bytes::new()), "ping").await
     }
 
     async fn send(&self, message: Message, kind: &str) -> bool {

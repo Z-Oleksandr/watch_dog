@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use bollard::container::LogsOptions;
+use bollard::query_parameters::LogsOptions;
 use futures::TryStreamExt;
 use log::{debug, error, info, warn};
 use serde_json::json;
@@ -97,7 +97,7 @@ pub async fn stream_container(
         }
     };
 
-    let tail = LogsOptions::<String> {
+    let tail = LogsOptions {
         follow: false,
         stdout: true,
         stderr: true,
@@ -110,7 +110,7 @@ pub async fn stream_container(
         return;
     }
 
-    let live = LogsOptions::<String> {
+    let live = LogsOptions {
         follow: true,
         stdout: true,
         stderr: true,
@@ -126,7 +126,7 @@ pub async fn stream_container(
 async fn forward_logs(
     client: &bollard::Docker,
     container_id: &str,
-    options: LogsOptions<String>,
+    options: LogsOptions,
     sink: &ConnectionSink,
     channel: u32,
     cancel_token: &CancellationToken,

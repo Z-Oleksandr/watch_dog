@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
-use bollard::{container, Docker};
+use bollard::query_parameters::ListContainersOptions;
+use bollard::Docker;
 use log::{error, info, warn};
 use tokio::sync::Mutex;
 
@@ -97,7 +98,7 @@ impl DockerMonitor {
             None => return,
         };
 
-        let options = Some(container::ListContainersOptions::<String> {
+        let options = Some(ListContainersOptions {
             all: false,
             ..Default::default()
         });
