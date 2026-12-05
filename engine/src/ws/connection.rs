@@ -32,11 +32,10 @@ pub async fn handle(raw_stream: TcpStream, addr: SocketAddr, ctx: Arc<AppContext
         }
     };
 
-    let ws_config = WebSocketConfig {
-        max_message_size: Some(config::MAX_MESSAGE_SIZE),
-        max_frame_size: Some(config::MAX_MESSAGE_SIZE),
-        ..Default::default()
-    };
+    let ws_config = WebSocketConfig::default()
+        .read_buffer_size(config::READ_BUFFER_SIZE)
+        .max_message_size(Some(config::MAX_MESSAGE_SIZE))
+        .max_frame_size(Some(config::MAX_MESSAGE_SIZE));
 
     let ws_stream = match accept_async_with_config(raw_stream, Some(ws_config)).await {
         Ok(ws_stream) => ws_stream,
@@ -198,4 +197,191 @@ async fn ping_loop(
     }
 
     connection.cancel();
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+    use std::future::Future;
+    use std::time::Duration;
+
+    use futures::SinkExt;
+    use serde_json::Value;
+    use sysinfo::Components;
+    use tokio::net::TcpListener;
+    use tokio::sync::{broadcast, Semaphore};
+    use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+    use tokio_tungstenite::tungstenite::Message;
+    use tokio_tungstenite::{client_async, WebSocketStream};
+    use tokio_util::task::TaskTracker;
+
+    use super::*;
+    use crate::disk_temps::DiskTempRegistry;
+    use crate::docker_mon::DockerMonitor;
+    use crate::logfiles;
+    use crate::logfiles::recorder::Recorder;
+    use crate::system_info::SystemInfoTemplate;
+    use crate::temperatures::init_temp_sensors;
+    use crate::topology::Topology;
+
+    type Client = WebSocketStream<TcpStream>;
+
+    /// Upper bound on any single wait, so a broken engine fails the test
+    /// instead of hanging it.
+    const PATIENCE: Duration = Duration::from_secs(10);
+
+    async fn within_patience<T>(step: &str, future: impl Future<Output = T>) -> T {
+        match timeout(PATIENCE, future).await {
+            Ok(value) => value,
+            Err(_) => panic!("timed out waiting for {}", step),
+        }
+    }
+
+    /// The real connection handler on a loopback port, serving a machine with
+    /// no disks, sensors or Docker.
+    struct TestEngine {
+        addr: SocketAddr,
+        shutdown: CancellationToken,
+    }
+
+    impl TestEngine {
+        async fn start() -> Self {
+            let docker = DockerMonitor::unavailable();
+            let (stats, _) = broadcast::channel(config::BROADCAST_CAPACITY);
+            let shutdown = CancellationToken::new();
+            let ctx = Arc::new(AppContext {
+                topology: Arc::new(Topology {
+                    disk_names: HashSet::new(),
+                    temp_registry: init_temp_sensors(&Components::new()),
+                    disk_temp_registry: DiskTempRegistry::unavailable(),
+                    system_data_json: Arc::from(r#"{"data_type":0}"#),
+                }),
+                info_template: Arc::new(SystemInfoTemplate::probe(docker.version())),
+                docker: Arc::new(docker),
+                stats,
+                log_index: logfiles::new_log_index(),
+                recorder: Arc::new(Recorder::new()),
+                tracker: TaskTracker::new(),
+                shutdown: shutdown.clone(),
+                connection_slots: Arc::new(Semaphore::new(config::MAX_CONNECTIONS)),
+            });
+
+            let listener = TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("a loopback port is available");
+            let addr = listener.local_addr().expect("the listener is bound");
+
+            tokio::spawn(async move {
+                while let Ok((stream, peer)) = listener.accept().await {
+                    ctx.tracker.spawn(handle(stream, peer, Arc::clone(&ctx)));
+                }
+            });
+
+            Self { addr, shutdown }
+        }
+
+        /// Returns `None` when the engine refuses the client.
+        async fn try_connect(&self) -> Option<Client> {
+            let stream = TcpStream::connect(self.addr).await.ok()?;
+            let handshake = client_async(format!("ws://{}", self.addr), stream);
+            let (client, _) = within_patience("the handshake", handshake).await.ok()?;
+            Some(client)
+        }
+
+        /// Connects and consumes the two static payloads, after which the
+        /// engine is known to be serving this client.
+        async fn connect(&self) -> Client {
+            let mut client = self
+                .try_connect()
+                .await
+                .expect("the engine accepts the client");
+            next_data_type(&mut client).await;
+            next_data_type(&mut client).await;
+            client
+        }
+    }
+
+    async fn next_data_type(client: &mut Client) -> u64 {
+        let message = within_patience("a message", client.next())
+            .await
+            .expect("the connection is open")
+            .expect("the message is readable");
+        let text = message.into_text().expect("the engine sends text");
+        let payload: Value = serde_json::from_str(&text).expect("the engine sends JSON");
+        payload["data_type"]
+            .as_u64()
+            .expect("every message has a numeric data_type")
+    }
+
+    /// A valid container list request padded with whitespace to `size` bytes.
+    fn container_request(size: usize) -> Message {
+        let request = r#"{"type":"get_containers","message":0}"#;
+        let padding = " ".repeat(size - request.len());
+        Message::text(format!("{request}{padding}"))
+    }
+
+    #[tokio::test]
+    async fn system_data_is_sent_first_and_system_info_second() {
+        let engine = TestEngine::start().await;
+        let mut client = engine
+            .try_connect()
+            .await
+            .expect("the engine accepts the client");
+        let first = next_data_type(&mut client).await;
+        let second = next_data_type(&mut client).await;
+        assert_eq!((first, second), (0, 2));
+    }
+
+    #[tokio::test]
+    async fn a_message_of_exactly_the_size_limit_is_answered() {
+        let engine = TestEngine::start().await;
+        let mut client = engine.connect().await;
+        client
+            .send(container_request(config::MAX_MESSAGE_SIZE))
+            .await
+            .expect("the request is sent");
+        assert_eq!(next_data_type(&mut client).await, 5);
+    }
+
+    /// The send result is ignored because the engine may hang up before the
+    /// whole message is written.
+    #[tokio::test]
+    async fn a_message_one_byte_over_the_size_limit_ends_the_connection() {
+        let engine = TestEngine::start().await;
+        let mut client = engine.connect().await;
+        let _ = client
+            .send(container_request(config::MAX_MESSAGE_SIZE + 1))
+            .await;
+        let reply = within_patience("the connection to end", client.next()).await;
+        assert!(
+            matches!(reply, None | Some(Err(_)) | Some(Ok(Message::Close(_)))),
+            "expected the connection to end, got {:?}",
+            reply
+        );
+    }
+
+    #[tokio::test]
+    async fn a_client_beyond_the_connection_limit_is_refused() {
+        let engine = TestEngine::start().await;
+        let mut clients = Vec::with_capacity(config::MAX_CONNECTIONS);
+        for _ in 0..config::MAX_CONNECTIONS {
+            clients.push(engine.connect().await);
+        }
+        assert!(engine.try_connect().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn shutdown_closes_clients_with_going_away() {
+        let engine = TestEngine::start().await;
+        let mut client = engine.connect().await;
+        engine.shutdown.cancel();
+        let message = within_patience("the close frame", client.next())
+            .await
+            .expect("a close frame precedes the end of the stream")
+            .expect("the close frame is readable");
+        let Message::Close(Some(frame)) = message else {
+            panic!("expected a close frame with a code, got {:?}", message);
+        };
+        assert_eq!(frame.code, CloseCode::Away);
+    }
 }

@@ -145,7 +145,7 @@ Wire field names are `snake_case` because the engine serializes them that way. E
 ### Modules
 
 1. ES modules only. Named exports only; no `export default` (it defeats grep and rename tooling).
-2. Import what you use: `import { Box3, Clock } from "three"`, not `import * as THREE`. Namespace imports block tree-shaking of a 600 KB library.
+2. Import what you use: `import { Box3, Timer } from "three"`, not `import * as THREE`. Namespace imports block tree-shaking of a 600 KB library.
 3. `chart.js/auto` registers every controller, scale, and plugin. Register only what the chart uses (`LineController`, `LinearScale`, `CategoryScale`, `PointElement`, `LineElement`, `Legend`, `Tooltip`).
 4. No side effects at import time beyond constant definitions. A module that queries the DOM and instantiates a class the moment it is imported (`const display2 = new Display2(...)`) makes import order a hidden dependency and makes the module untestable. Export a factory or an `init()` and call it from the entry point.
 
@@ -650,8 +650,8 @@ The panel runs on a LAN and has no authentication. The threat model is: any devi
 ### Dependencies
 
 1. `package-lock.json` is committed and CI installs with `npm ci`. Never `npm install` in CI.
-2. `npm audit --omit=dev` runs in CI and fails on `high` or `critical`.
-3. Runtime dependencies are only what the server needs at runtime (`express`; the `/ws` proxy in `server/proxy.js` is built on `node:http` and needs no package). Build tools (`webpack`, `webpack-cli`), the browser libraries bundled into `dist/` (`three`, `chart.js`, `chartjs-plugin-zoom`), and orchestration helpers (`npm-run-all`, `nodemon`) are `devDependencies`. `npm ci --omit=dev` on a release must install the minimum.
+2. CI audits daily and on every change. It fails on `high` or `critical` advisories in `dependencies`, and on `critical` ones anywhere in the tree.
+3. `dependencies` holds everything that ships: what the server needs at runtime (`express`; the `/ws` proxy in `server/proxy.js` is built on `node:http` and needs no package) and the browser libraries bundled into `dist/` (`three`, `chart.js`, `chartjs-plugin-zoom`). The browser libraries are listed there so that the audit covers them and their updates trigger a release. Build tools (`webpack`, `webpack-cli`) and development helpers (`nodemon`) are `devDependencies`.
 4. `ws` is not a direct dependency of this package (the proxy brings its own). Unused dependencies are removed.
 5. Adding a dependency requires: a maintained project, a compatible license (GPL-3.0-or-later project; MIT/BSD/Apache-2.0 deps are fine), and a reason it beats 30 lines of local code.
 6. Major version upgrades of `three`, `chart.js`, and `express` are their own PR with a manual smoke test on the panel.
@@ -664,12 +664,12 @@ The panel runs on a LAN and has no authentication. The threat model is: any devi
 
 ### Configuration via Environment
 
-| Variable           | Default          | Purpose                |
-| ------------------ | ---------------- | ---------------------- |
-| `FRONT_PANEL_PORT` | `9000`           | HTTP listen port       |
-| `FRONT_PANEL_BIND` | `0.0.0.0`        | Listen address         |
-| `ENGINE_ADDR`      | `127.0.0.1:8999` | WebSocket proxy target |
-| `FRONT_PANEL_LOG`  | `info`           | Log verbosity          |
+| Variable           | Default          | Purpose                               |
+| ------------------ | ---------------- | ------------------------------------- |
+| `FRONT_PANEL_PORT` | `9000`           | HTTP listen port (`0`: any free port) |
+| `FRONT_PANEL_BIND` | `0.0.0.0`        | Listen address                        |
+| `ENGINE_ADDR`      | `127.0.0.1:8999` | WebSocket proxy target                |
+| `FRONT_PANEL_LOG`  | `info`           | Log verbosity                         |
 
 Configuration is parsed once at startup into a frozen object, validated (port is an integer in range, address parses), and the process exits with a clear message on invalid config. No `process.env` reads outside the config module.
 
@@ -761,7 +761,7 @@ module.exports = (env, argv) => {
 
 ## 18. Testing
 
-There are currently no frontend tests. New code that fits a category below ships with tests; existing code gains tests when it is refactored.
+Tests live next to the code as `*.test.js` and run with Vitest. New code that fits a category below ships with tests; existing code gains tests when it is refactored.
 
 ### What to Test, and How
 
@@ -782,7 +782,7 @@ There are currently no frontend tests. New code that fits a category below ships
 3. **No timers in tests.** Use fake timers (`vi.useFakeTimers()`) for backoff and animation logic. A test that sleeps 5 s is broken.
 4. **No network in unit tests.** The transport is tested with an injected fake socket that exposes `readyState`, `send`, and event dispatch.
 5. **Fixtures for every frame type** live in `test/fixtures/frames/` and are the canonical examples of the protocol. When the engine changes a frame, the fixture changes in the same PR.
-6. **CI runs** `lint`, `format:check`, `test`, `build`, and `npm audit` on every PR. Build size budget failure is a CI failure.
+6. **CI runs** `lint`, `format:check`, `test`, `build`, and the dependency audits on every PR into `main` or `demo_app`. Build size budget failure is a CI failure.
 7. **Run tests before every commit.**
 
 ---
@@ -839,11 +839,7 @@ What remains, ordered by value:
 4. **System info layout at narrow widths.** The "specifications" plaque overlaps
    the first row of the right column below ~900 px; the columns should start
    below the plaque.
-5. **Bundle size.** The entry bundle is ~640 KB minified (~160 KB gzipped),
-   almost all of it three.js. Chart.js is already a lazy chunk. Loading the
-   control panel as a second lazy chunk would let the gauges paint before
-   three.js downloads.
-6. **Container channel 0.** The wire convention gives container 0 the same
+5. **Container channel 0.** The wire convention gives container 0 the same
    `data_type` as the topology frame. The dispatcher disambiguates by
    `log_line`; a future protocol revision should give streams their own
    `data_type` and carry the channel as a field.
@@ -868,4 +864,4 @@ What remains, ordered by value:
 
 ---
 
-**Last Updated**: 2026-10-20
+**Last Updated**: 2026-12-03

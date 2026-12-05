@@ -277,6 +277,7 @@ Every resource driven by clients has an explicit upper bound defined in `config.
 | --- | --- | --- |
 | Concurrent connections | `MAX_CONNECTIONS` (32) | `Semaphore::try_acquire_owned`; excess refused before the handshake |
 | Inbound message / frame size | `MAX_MESSAGE_SIZE` (64 KiB) | `WebSocketConfig` |
+| Read buffer per connection | `READ_BUFFER_SIZE` (4 KiB) | `WebSocketConfig`; allocated up front |
 | Outbound stats backlog per client | `BROADCAST_CAPACITY` (100) | `broadcast` channel drops oldest frames |
 | Slow-consumer tolerance | `MAX_LAG_EVENTS` (3) | Connection closed after repeated lag |
 | Blocked send | `SEND_TIMEOUT` (30 s) | Lock acquisition and each send are timed out |
@@ -456,7 +457,7 @@ The engine exposes host telemetry to anyone who can reach its port. Accepted: re
 6. **Least privilege**: the engine must work as an unprivileged user. Docker access requires membership in the `docker` group, which is root-equivalent; document it as an opt-in trade-off, never require it.
 7. **No `unsafe` code.** The crate should declare `#![forbid(unsafe_code)]`.
 8. **Error messages sent to clients are generic**; OS errors, paths and stack details stay in server logs.
-9. **Dependencies are audited** (`cargo audit` / `cargo deny`) and kept current for security fixes.
+9. **Dependencies are audited** with `cargo audit --deny unsound`, daily and on every change, and kept current for security fixes.
 
 ---
 
@@ -481,8 +482,8 @@ Supported targets: **Linux x86_64** (primary — headless servers), **Windows x8
 1. **Minimal dependencies.** Every new crate needs a reason the standard library or an existing dependency can't cover. Prefer well-maintained, widely used crates; enable only the features you use.
 2. **`Cargo.lock` is committed** and CI builds with `--locked`.
 3. **Formatting**: `cargo fmt` clean — no exceptions.
-4. **Linting**: `cargo clippy --all-targets -- -D warnings` clean. `#[allow(clippy::...)]` only with a comment explaining why.
-5. **Edition 2021**, stable toolchain only; no nightly features.
+4. **Linting**: `cargo clippy --locked --all-targets -- -D warnings` clean. `#[allow(clippy::...)]` only with a comment explaining why.
+5. **Edition 2021**, stable toolchain only; no nightly features. The version is pinned in `rust-toolchain.toml` and bumped on purpose, so a new Rust release cannot break CI.
 6. Upgrading `sysinfo`, `tokio-tungstenite` or `bollard` across a major version is its own change, reviewed for behavior changes (ordering, units, defaults).
 
 ---
@@ -497,9 +498,9 @@ Supported targets: **Linux x86_64** (primary — headless servers), **Windows x8
 4. **Use explicit assertions** (`assert_eq!`, `assert!(matches!(..))`). `.expect("why this can't fail")` is allowed in tests; bare `.unwrap()` is not.
 5. **One logical behavior per test, with a descriptive name**: `registry_refuses_a_duplicate_channel`, not `test_registry`.
 6. **Every bug fix adds a regression test** that fails without the fix.
-7. **Protocol-level integration tests** should cover the connection lifecycle over a real local socket: first message is `data_type` 0, then 2; oversize frames are rejected; connection limit is enforced; shutdown sends a close frame.
+7. **Protocol-level integration tests** cover the connection lifecycle over a real local socket (`ws::connection::tests`): first message is `data_type` 0, then 2; oversize messages are rejected; the connection limit is enforced; shutdown sends a close frame. Changes to the lifecycle extend them.
 8. **Tests are deterministic**: no dependence on the host's real hardware values, wall-clock timing, or network. Use `tokio::time::pause()` for time-based logic.
-9. **`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test --locked` pass before every commit.**
+9. **`cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked` pass before every commit.**
 
 ---
 
@@ -545,11 +546,12 @@ Places where the current code does not yet meet these rules. Fix them opportunis
 4. **Non-atomic log writes**: `write_json` truncates and rewrites the target file in place; a crash mid-write corrupts the recording ([§11](#11-file-system--recorded-logs)).
 5. **No `Origin` validation** on the WebSocket handshake ([§16](#16-security), rule 4).
 6. **No `#![forbid(unsafe_code)]`** at the crate root ([§16](#16-security)).
-7. **CI treats `fmt` and `clippy` as advisory**; they should be blocking, with clippy at `-D warnings` (which now passes). No `cargo audit` step ([§18](#18-dependencies--toolchain)).
-8. **No protocol-level integration tests** ([§19](#19-testing), rule 7).
-9. **Committed runtime data**: `engine/log_2024-12-28_*.json` are old recorded logs in the source tree ([§20](#20-version-control--releases), rule 4).
-10. **Log retention**: nothing limits the number or total size of files in `LOG_DIR`.
+7. **Committed runtime data**: `engine/log_2024-12-28_*.json` are old recorded logs in the source tree ([§20](#20-version-control--releases), rule 4).
+8. **Log retention**: nothing limits the number or total size of files in `LOG_DIR`.
+9. **Unmaintained `chrono`**: RUSTSEC-2026-0543 covers every version and suggests `jiff` or `time`. It has no known vulnerability. Replace it in `logging` and `logfiles::recorder` as its own change, keeping the timestamp formats ([§18](#18-dependencies--toolchain), rule 1).
+10. **Yanked `pin-project-lite` 0.2.16** in `Cargo.lock`: it has no known vulnerability. Run `cargo update -p pin-project-lite` once 0.2.19 is 7 days old, from 2026-12-09. Dependabot's version updates do not cover transitive crates ([§18](#18-dependencies--toolchain)).
+11. **`sysinfo` is held at 0.32**: from 0.33 on it merges temperature sensors that share a label, so of two identical NVMe drives only one is read and an overheating one can go unnoticed. `Components::refresh` and `Disks::refresh` also re-enumerate there, which [§10](#10-hardware-topology--measurements) forbids. Before upgrading, read the Linux hwmon sensors directly and refresh the remaining `Disk` and `Component` entries one by one. Dependabot ignores these versions until then.
 
 ---
 
-**Last Updated**: 2026-09-27
+**Last Updated**: 2026-12-03

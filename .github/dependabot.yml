@@ -1,0 +1,76 @@
+version: 2
+
+# Shipped code is grouped by patch updates only: for 0.x packages such as three
+# or bollard, a "minor" update can be breaking and deserves its own pull request.
+# The cooldown applies to version updates; security updates are never delayed.
+updates:
+  - package-ecosystem: npm
+    directory: /front_panel
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    versioning-strategy: increase-if-necessary
+    commit-message:
+      prefix: fix
+      prefix-development: chore
+      include: scope
+    groups:
+      npm-production:
+        dependency-type: production
+        update-types: [patch]
+      npm-development:
+        dependency-type: development
+        update-types: [minor, patch]
+    # The types have to match the Node version the host runs on (.nvmrc).
+    ignore:
+      - dependency-name: "@types/node"
+        update-types: [version-update:semver-major]
+
+  - package-ecosystem: cargo
+    directory: /engine
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    versioning-strategy: auto
+    commit-message:
+      prefix: fix
+      include: scope
+    groups:
+      cargo:
+        patterns: ["*"]
+        update-types: [patch]
+    # Newer sysinfo versions merge sensors that share a label, which hides all but
+    # one of several identical drives or memory modules (engine/code_rules.md, 22).
+    ignore:
+      - dependency-name: sysinfo
+        update-types: [version-update:semver-minor, version-update:semver-major]
+
+  - package-ecosystem: rust-toolchain
+    directory: /engine
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: chore
+      include: scope
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: ci
+      include: scope
+    groups:
+      github-actions:
+        patterns: ["*"]
+        update-types: [minor, patch]

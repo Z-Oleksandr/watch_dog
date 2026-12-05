@@ -1,4 +1,4 @@
-import { AnimationMixer, Box3, Clock, LoopOnce } from "three";
+import { AnimationMixer, Box3, LoopOnce, Timer } from "three";
 
 import { log } from "../../util/logger.js";
 import { Button } from "./button.js";
@@ -42,7 +42,7 @@ export class ControlPanel {
     #root;
     #ctx;
     #abort = new AbortController();
-    #clock = new Clock();
+    #timer = new Timer();
     #rafId = null;
     #tailFrames = 0;
     #contentHalfW = 26;
@@ -268,7 +268,7 @@ export class ControlPanel {
         if (this.#rafId !== null || this.#contextLost || document.visibilityState === "hidden") {
             return;
         }
-        this.#clock.getDelta();
+        this.#timer.reset();
         this.#rafId = requestAnimationFrame((t) => this.#frame(t));
     }
 
@@ -281,7 +281,8 @@ export class ControlPanel {
 
     #frame() {
         this.#rafId = null;
-        const delta = Math.min(this.#clock.getDelta(), MAX_DELTA_S);
+        this.#timer.update();
+        const delta = Math.min(this.#timer.getDelta(), MAX_DELTA_S);
         let animating = false;
         for (const control of [...this.toggles, ...this.buttons]) {
             control.mixer.update(delta);

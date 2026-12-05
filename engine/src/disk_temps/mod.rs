@@ -52,7 +52,7 @@ pub struct DiskTempRegistry {
 }
 
 impl DiskTempRegistry {
-    fn unavailable() -> Self {
+    pub(crate) fn unavailable() -> Self {
         DiskTempRegistry {
             sources: Vec::new(),
             disk_sources: Vec::new(),

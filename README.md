@@ -3,6 +3,8 @@
 This is a system resources monitoring app, developed primarily for headless servers.
 The main idea is to be able to see the state of the server's system using any device connected to the local network.
 
+## Check out a demo [here](https://theblog.sbmedia.dev/watch_dog/)!
+
 ## How to run:
 
 ### Prerequisites:
@@ -53,7 +55,7 @@ Note: the launcher makes the engine binary executable itself. If that fails (rea
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `FRONT_PANEL_PORT` | `9000` | Port the page is served on. |
+| `FRONT_PANEL_PORT` | `9000` | Port the page is served on. `0` picks any free port and logs it. |
 | `FRONT_PANEL_BIND` | `0.0.0.0` | Address the page is served on. Use `127.0.0.1` for a single-machine setup. |
 | `ENGINE_ADDR` | `127.0.0.1:8999` | Where the host forwards `/ws` to. Must match the engine's `WATCH_DOG_ADDR`. |
 | `FRONT_PANEL_LOG` | `info` | Host log verbosity: `off`, `error`, `warn`, `info` or `debug`. |
@@ -144,7 +146,7 @@ From `front_panel/`:
 
 - `npm run dev` serves the page with automatic restarts of the host (run the engine separately with `npm run launch:none` plus `cargo run` in `engine/`, or use `npm run launch`).
 - `npm run build:dev` rebuilds the bundle on every change; `npm run build` produces the production bundle in `dist/`.
-- `npm run check` runs ESLint, Prettier and the Vitest suite; CI runs the same plus `npm audit` on runtime dependencies.
+- `npm run check` runs ESLint, Prettier and the Vitest suite; CI runs the same plus the builds and the dependency audits. [RELEASING.md](RELEASING.md#ci) lists every check with its local command.
 - Development builds accept `?ws=ws://host:8999` to connect straight to a remote engine, and `?mock_temps=1|none` / `?mock_disks=N` to fake sensors (mocked disks include drive temperatures). Neither exists in production builds.
 - Coding rules live in `engine/code_rules.md` and `front_panel/code_rules.md`.
 

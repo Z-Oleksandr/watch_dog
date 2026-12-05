@@ -2,7 +2,6 @@ import { installMenu } from "./features/menu.js";
 import { createRequest } from "./features/context.js";
 import { createDispatcher } from "./protocol/dispatch.js";
 import { DATA_TYPE, REQUEST_TYPE } from "./protocol/messages.js";
-import { ControlPanel } from "./render/controls/controls.js";
 import { createStores } from "./state/stores.js";
 import { StreamRegistry } from "./state/streams.js";
 import { resolveSocketUrl } from "./transport/endpoint.js";
@@ -41,12 +40,14 @@ function installGlobalErrorHandlers() {
 }
 
 /**
- * The 3D panel needs WebGL. Without it the rest of the dashboard still works,
- * so a renderer failure degrades to "controls unavailable" instead of aborting.
- * @returns {ControlPanel | null}
+ * The 3D panel is a separate chunk, so three.js does not delay the gauges. It
+ * needs WebGL. Without it the rest of the dashboard still works, so a load or
+ * renderer failure degrades to "controls unavailable" instead of aborting.
+ * @returns {Promise<import("./render/controls/controls.js").ControlPanel | null>}
  */
-function createControls(root, display) {
+async function createControls(root, display) {
     try {
+        const { ControlPanel } = await import("./render/controls/controls.js");
         const controls = new ControlPanel(root, requireElement("#control2"), {
             onUnassigned: (kind) => display.writeLine(`No function assigned to this ${kind}`),
         });
@@ -79,7 +80,8 @@ async function main() {
     const info = new InfoDisplay(requireElement(".display"));
 
     const controlsRoot = requireElement(".control2");
-    const controls = createControls(controlsRoot, display);
+    const controlsLoading = createControls(controlsRoot, display);
+    let controls = null;
 
     let transportOptions = { url: resolveSocketUrl(window.location) };
     let demoNotice = null;
@@ -214,8 +216,12 @@ async function main() {
 
     transport.connect();
 
+    controls = await controlsLoading;
+    ctx.controls = controls;
     if (!controls) {
-        display.writeLine("Control panel unavailable: WebGL is not supported here");
+        display.writeLine(
+            "Control panel unavailable: it did not load or WebGL is not supported here"
+        );
         return;
     }
     const modelsLoaded = await controls.ready;
