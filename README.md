@@ -27,7 +27,7 @@ P.S.: for drive temps see [Drive temperatures](#drive-temperatures).
 1. Clone the project.
 2. Either download the engine archive for your platform from [Releases](https://github.com/Z-Oleksandr/watch_dog/releases) and unpack it into `engine/app_linux/` (or `app_windows/` / `app_macos/`), for example `tar -xzf engine-linux-x86_64-vX.Y.Z.tar.gz -C engine/app_linux/`, or build it yourself with `cd engine && cargo build --release` and use `npm run launch` later instead of `npm run watch_dog`.
 3. Move to front_panel dir `cd front_panel/`
-4. Execute `npm install`
+4. Execute `npm ci`
 5. Execute `npm run build`
 6. Execute `npm run watch_dog` (or `npm run launch` to use the engine you built in `engine/target/release`)
 7. In browser open `http://localhost:9000`
