@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
 
 use log::{error, warn};
@@ -16,13 +17,15 @@ struct LogListPayload {
     log_list: HashMap<u32, String>,
 }
 
-/// Scans the log directory for recorded sessions. Runs on the blocking pool
-/// because `WalkDir` and the metadata calls are synchronous.
-fn scan_log_dir() -> HashMap<u32, String> {
+/// Scans `root` and its subdirectories for recorded container sessions
+/// (`cnr_<stamp>.json`) and numbers their stamps from 0. Symlinked entries
+/// below `root` are skipped. Runs on the blocking pool because `WalkDir` and
+/// the metadata calls are synchronous.
+fn scan_log_dir(root: &Path) -> HashMap<u32, String> {
     let mut log_list = HashMap::new();
     let mut index = 0;
 
-    for entry in WalkDir::new(config::LOG_DIR) {
+    for entry in WalkDir::new(root) {
         let entry = match entry {
             Ok(entry) => entry,
             Err(e) => {
@@ -68,7 +71,8 @@ pub async fn send_log_list(sink: Arc<ConnectionSink>, log_index: LogIndex) {
         return;
     }
 
-    let log_list = match tokio::task::spawn_blocking(scan_log_dir).await {
+    let scan = tokio::task::spawn_blocking(|| scan_log_dir(Path::new(config::LOG_DIR)));
+    let log_list = match scan.await {
         Ok(log_list) => log_list,
         Err(e) => {
             error!("Log directory scan failed: {}", e);
