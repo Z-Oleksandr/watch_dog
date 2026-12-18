@@ -283,6 +283,7 @@ Every resource driven by clients has an explicit upper bound defined in `config.
 | Blocked send | `SEND_TIMEOUT` (30 s) | Lock acquisition and each send are timed out |
 | Dead peer | `PING_INTERVAL` × `MAX_MISSED_PONGS` | Keepalive loop cancels the connection |
 | Container streams | One per channel per connection | `StreamRegistry` refuses duplicates |
+| Container log line being reassembled | `MAX_CONTAINER_LINE_BYTES` (16 KiB) | `LineAssembler` forwards a longer line in pieces |
 | Concurrent recordings | One | `Recorder` `AtomicBool` guard |
 | Shutdown wait | `SHUTDOWN_GRACE` (10 s) | `timeout(tracker.wait())` |
 
@@ -366,7 +367,7 @@ Units are part of the wire contract and are consistent per field:
 3. **Containers are addressed by a server-side index** refreshed on each `get_containers`; the client never supplies a container ID or name.
 4. **One Docker client** is created at startup and shared; don't open a connection per request.
 5. **Every log stream is cancellable** via its `CancellationToken`, registered in the connection's `StreamRegistry`, and removed when it ends by itself.
-6. **Log lines are forwarded, not interpreted or logged** by the engine; container output may contain secrets.
+6. **Log lines are forwarded, not interpreted or logged** by the engine; container output may contain secrets. TTY output, which the Docker client delivers in arbitrary chunks, is only reassembled into whole lines (`docker_mon::log_lines`).
 
 ---
 
