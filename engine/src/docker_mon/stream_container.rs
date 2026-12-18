@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use bollard::container::LogOutput;
 use bollard::query_parameters::LogsOptions;
 use futures::TryStreamExt;
 use log::{debug, error, info, warn};
@@ -8,7 +9,9 @@ use serde_json::json;
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
+use super::log_lines::LineAssembler;
 use super::DockerMonitor;
+use crate::config;
 use crate::ws::sink::ConnectionSink;
 
 /// Streams currently running for one connection.
@@ -132,6 +135,7 @@ async fn forward_logs(
     cancel_token: &CancellationToken,
 ) -> bool {
     let mut logs = client.logs(container_id, Some(options));
+    let mut tty_lines = LineAssembler::new(config::MAX_CONTAINER_LINE_BYTES);
 
     loop {
         let next = tokio::select! {
@@ -144,16 +148,33 @@ async fn forward_logs(
 
         match next {
             Ok(Some(output)) => {
-                if !send_log_line(output.to_string(), sink, channel).await {
-                    return false;
+                for line in lines_to_forward(output, &mut tty_lines) {
+                    if !send_log_line(line, sink, channel).await {
+                        return false;
+                    }
                 }
             }
-            Ok(None) => return true,
+            Ok(None) => {
+                return match tty_lines.finish() {
+                    Some(rest) => send_log_line(rest, sink, channel).await,
+                    None => true,
+                };
+            }
             Err(e) => {
                 error!("Docker log stream on channel {} failed: {}", channel, e);
                 return false;
             }
         }
+    }
+}
+
+/// Turns one item of a Docker log stream into the lines to forward. TTY output
+/// arrives in arbitrary chunks and is reassembled into whole lines; stdout and
+/// stderr frames already hold one log entry each and pass through unchanged.
+fn lines_to_forward(output: LogOutput, tty_lines: &mut LineAssembler) -> Vec<String> {
+    match output {
+        LogOutput::Console { message } => tty_lines.push(&message),
+        other => vec![other.to_string()],
     }
 }
 
@@ -215,6 +236,37 @@ mod tests {
     fn treats_empty_sides_as_zero() {
         assert_eq!(get_index_and_channel("9989900"), Some((0, 0)));
         assert_eq!(get_index_and_channel("99899"), Some((0, 0)));
+    }
+
+    #[test]
+    fn tty_output_is_forwarded_as_whole_lines_and_keeps_a_partial_line() {
+        let mut tty_lines = LineAssembler::new(1024);
+        let output = LogOutput::Console {
+            message: b"t1 one\r\nt2 two\r\nt3 par".to_vec().into(),
+        };
+
+        let lines = lines_to_forward(output, &mut tty_lines);
+
+        assert_eq!(lines, ["t1 one\r\n", "t2 two\r\n"]);
+        assert_eq!(tty_lines.finish().as_deref(), Some("t3 par"));
+    }
+
+    #[test]
+    fn stdout_and_stderr_frames_are_forwarded_unchanged() {
+        let mut tty_lines = LineAssembler::new(1024);
+        let stdout = LogOutput::StdOut {
+            message: b"t1 one\nt2 two\n".to_vec().into(),
+        };
+        let stderr = LogOutput::StdErr {
+            message: b"t3 no newline".to_vec().into(),
+        };
+
+        assert_eq!(
+            lines_to_forward(stdout, &mut tty_lines),
+            ["t1 one\nt2 two\n"]
+        );
+        assert_eq!(lines_to_forward(stderr, &mut tty_lines), ["t3 no newline"]);
+        assert_eq!(tty_lines.finish(), None);
     }
 
     #[test]

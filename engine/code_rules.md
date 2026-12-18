@@ -283,6 +283,7 @@ Every resource driven by clients has an explicit upper bound defined in `config.
 | Blocked send | `SEND_TIMEOUT` (30 s) | Lock acquisition and each send are timed out |
 | Dead peer | `PING_INTERVAL` × `MAX_MISSED_PONGS` | Keepalive loop cancels the connection |
 | Container streams | One per channel per connection | `StreamRegistry` refuses duplicates |
+| Container log line being reassembled | `MAX_CONTAINER_LINE_BYTES` (16 KiB) | `LineAssembler` forwards a longer line in pieces |
 | Concurrent recordings | One | `Recorder` `AtomicBool` guard |
 | Shutdown wait | `SHUTDOWN_GRACE` (10 s) | `timeout(tracker.wait())` |
 
@@ -366,7 +367,7 @@ Units are part of the wire contract and are consistent per field:
 3. **Containers are addressed by a server-side index** refreshed on each `get_containers`; the client never supplies a container ID or name.
 4. **One Docker client** is created at startup and shared; don't open a connection per request.
 5. **Every log stream is cancellable** via its `CancellationToken`, registered in the connection's `StreamRegistry`, and removed when it ends by itself.
-6. **Log lines are forwarded, not interpreted or logged** by the engine; container output may contain secrets.
+6. **Log lines are forwarded, not interpreted or logged** by the engine; container output may contain secrets. TTY output, which the Docker client delivers in arbitrary chunks, is only reassembled into whole lines (`docker_mon::log_lines`).
 
 ---
 
@@ -549,9 +550,8 @@ Places where the current code does not yet meet these rules. Fix them opportunis
 7. **Committed runtime data**: `engine/log_2024-12-28_*.json` are old recorded logs in the source tree ([§20](#20-version-control--releases), rule 4).
 8. **Log retention**: nothing limits the number or total size of files in `LOG_DIR`.
 9. **Unmaintained `chrono`**: RUSTSEC-2026-0543 covers every version and suggests `jiff` or `time`. It has no known vulnerability. Replace it in `logging` and `logfiles::recorder` as its own change, keeping the timestamp formats ([§18](#18-dependencies--toolchain), rule 1).
-10. **Yanked `pin-project-lite` 0.2.16** in `Cargo.lock`: it has no known vulnerability. Run `cargo update -p pin-project-lite` once 0.2.19 is 7 days old, from 2026-12-09. Dependabot's version updates do not cover transitive crates ([§18](#18-dependencies--toolchain)).
-11. **`sysinfo` is held at 0.32**: from 0.33 on it merges temperature sensors that share a label, so of two identical NVMe drives only one is read and an overheating one can go unnoticed. `Components::refresh` and `Disks::refresh` also re-enumerate there, which [§10](#10-hardware-topology--measurements) forbids. Before upgrading, read the Linux hwmon sensors directly and refresh the remaining `Disk` and `Component` entries one by one. Dependabot ignores these versions until then.
+10. **`sysinfo` is held at 0.32**: from 0.33 on it merges temperature sensors that share a label, so of two identical NVMe drives only one is read and an overheating one can go unnoticed. `Components::refresh` and `Disks::refresh` also re-enumerate there, which [§10](#10-hardware-topology--measurements) forbids. Before upgrading, read the Linux hwmon sensors directly and refresh the remaining `Disk` and `Component` entries one by one. Dependabot ignores these versions until then.
 
 ---
 
-**Last Updated**: 2026-12-03
+**Last Updated**: 2026-12-18
