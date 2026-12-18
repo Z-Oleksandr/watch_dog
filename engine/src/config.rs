@@ -70,6 +70,11 @@ pub const READ_BUFFER_SIZE: usize = 4 * 1024;
 /// Upper bound on concurrent WebSocket connections.
 pub const MAX_CONNECTIONS: usize = 32;
 
+/// Longest container log line buffered while TTY output is reassembled into
+/// lines. Docker's log drivers split entries at the same size, so a longer
+/// line is forwarded in pieces rather than held without limit.
+pub const MAX_CONTAINER_LINE_BYTES: usize = 16 * 1024;
+
 /// How long shutdown waits for connection tasks to finish before giving up.
 pub const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
 
