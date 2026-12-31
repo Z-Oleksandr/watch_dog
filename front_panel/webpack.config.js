@@ -2,8 +2,8 @@
 
 const path = require("path");
 const webpack = require("webpack");
-const HtmlWebpackPlugin = require("html-webpack-plugin");
 const CopyWebpackPlugin = require("copy-webpack-plugin");
+const { HtmlPagePlugin } = require("./scripts/html_page_plugin");
 
 /** Uncompressed size ceiling per emitted asset and per entrypoint. */
 const SIZE_BUDGET_BYTES = 700_000;
@@ -63,12 +63,12 @@ module.exports = (env = {}, argv) => {
                 __DEV__: JSON.stringify(!isProduction),
                 __DEMO__: JSON.stringify(isDemo),
             }),
-            new HtmlWebpackPlugin({
-                template: "./src/index.html",
-                scriptLoading: "module",
-                minify: false,
-                templateParameters: {
-                    demo: isDemo,
+            new HtmlPagePlugin({
+                template: path.resolve(__dirname, "src/index.html"),
+                filename: "index.html",
+                demo: isDemo,
+                values: {
+                    title: isDemo ? "Watch Dog · Live demo" : "Watch Dog",
                     returnUrl: isDemo ? demo.returnUrl : "/",
                     sourceUrl: SOURCE_URL,
                 },

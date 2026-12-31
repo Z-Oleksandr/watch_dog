@@ -1,13 +1,14 @@
 name: Audit
 
-# Runs daily because advisories are published between pushes.
+# Dependabot alerts report new advisories right away. The weekly run also covers
+# unsound and yanked crates, which often have no alert.
 on:
   pull_request:
     branches: [main, demo_app]
   push:
     branches: [main]
   schedule:
-    - cron: "17 5 * * *"
+    - cron: "17 5 * * 1"
   workflow_dispatch:
 
 permissions:
@@ -52,7 +53,7 @@ jobs:
           persist-credentials: false
 
       # The pinned action carries the SHA-256 of this cargo-audit release and verifies it.
-      - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: cargo-audit@0.23.0
           fallback: none
