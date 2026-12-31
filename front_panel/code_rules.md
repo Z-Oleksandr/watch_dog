@@ -650,7 +650,7 @@ The panel runs on a LAN and has no authentication. The threat model is: any devi
 ### Dependencies
 
 1. `package-lock.json` is committed and CI installs with `npm ci`. Never `npm install` in CI.
-2. CI audits daily and on every change. It fails on `high` or `critical` advisories in `dependencies`, and on `critical` ones anywhere in the tree.
+2. CI audits weekly and on every change. It fails on `high` or `critical` advisories in `dependencies`, and on `critical` ones anywhere in the tree.
 3. `dependencies` holds everything that ships: what the server needs at runtime (`express`; the `/ws` proxy in `server/proxy.js` is built on `node:http` and needs no package) and the browser libraries bundled into `dist/` (`three`, `chart.js`, `chartjs-plugin-zoom`). The browser libraries are listed there so that the audit covers them and their updates trigger a release. Build tools (`webpack`, `webpack-cli`) and development helpers (`nodemon`) are `devDependencies`.
 4. `ws` is not a direct dependency of this package (the proxy brings its own). Unused dependencies are removed.
 5. Adding a dependency requires: a maintained project, a compatible license (GPL-3.0-or-later project; MIT/BSD/Apache-2.0 deps are fine), and a reason it beats 30 lines of local code.
@@ -726,7 +726,7 @@ module.exports = (env, argv) => {
         devtool: isProd ? "hidden-source-map" : "eval-cheap-module-source-map",
         plugins: [
             new webpack.DefinePlugin({ __DEV__: JSON.stringify(!isProd) }),
-            new HtmlWebpackPlugin({ template: "public/index.html" }),
+            new HtmlPagePlugin({ template, filename: "index.html", demo, values }),
         ],
         performance: {
             maxAssetSize: 400_000,
@@ -738,7 +738,7 @@ module.exports = (env, argv) => {
 ```
 
 1. Production builds use content hashes, `clean: true`, hidden source maps (kept for debugging, not served), and a bundle size budget that fails the build.
-2. `HtmlWebpackPlugin` injects the hashed script name into `index.html`. Hand-maintaining `<script src="/main.js">` breaks the moment hashes are introduced.
+2. `HtmlPagePlugin` (`scripts/html_page_plugin.js`) injects the hashed script name into `index.html`. Hand-maintaining `<script src="/main.js">` breaks the moment hashes are introduced. In the template, `{{name}}` is an HTML-escaped value from `webpack.config.js`, and markup between `<!-- demo:start -->` and `<!-- demo:end -->` appears only in the demo build. An unknown placeholder or unpaired marker fails the build.
 3. Dynamic `import()` for Chart.js and the 3D controls so the gauges render before three.js finishes downloading.
 4. `mode` is never hard-coded; scripts pass it.
 
@@ -864,4 +864,4 @@ What remains, ordered by value:
 
 ---
 
-**Last Updated**: 2026-12-03
+**Last Updated**: 2026-12-31

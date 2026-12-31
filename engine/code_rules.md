@@ -458,7 +458,7 @@ The engine exposes host telemetry to anyone who can reach its port. Accepted: re
 6. **Least privilege**: the engine must work as an unprivileged user. Docker access requires membership in the `docker` group, which is root-equivalent; document it as an opt-in trade-off, never require it.
 7. **No `unsafe` code.** The crate should declare `#![forbid(unsafe_code)]`.
 8. **Error messages sent to clients are generic**; OS errors, paths and stack details stay in server logs.
-9. **Dependencies are audited** with `cargo audit --deny unsound`, daily and on every change, and kept current for security fixes.
+9. **Dependencies are audited** with `cargo audit --deny unsound`, weekly and on every change, and kept current for security fixes.
 
 ---
 
@@ -554,4 +554,4 @@ Places where the current code does not yet meet these rules. Fix them opportunis
 
 ---
 
-**Last Updated**: 2026-12-18
+**Last Updated**: 2026-12-31
