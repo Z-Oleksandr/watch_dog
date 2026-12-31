@@ -1,13 +1,14 @@
 name: Audit
 
-# Runs daily because advisories are published between pushes.
+# Dependabot alerts report new advisories right away. The weekly run also covers
+# unsound and yanked crates, which have no alert.
 on:
   pull_request:
     branches: [main, demo_app]
   push:
     branches: [main]
   schedule:
-    - cron: "17 5 * * *"
+    - cron: "17 5 * * 1"
   workflow_dispatch:
 
 permissions:
