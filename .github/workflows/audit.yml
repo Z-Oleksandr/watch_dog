@@ -1,7 +1,7 @@
 name: Audit
 
 # Dependabot alerts report new advisories right away. The weekly run also covers
-# unsound and yanked crates, which have no alert.
+# unsound and yanked crates, which often have no alert.
 on:
   pull_request:
     branches: [main, demo_app]

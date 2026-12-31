@@ -88,7 +88,7 @@ belong there. The release workflow does not wait for them.
 
 The audits (`.github/workflows/audit.yml`) also run weekly. New advisories are
 reported by Dependabot alerts as soon as GitHub lists them; the weekly run adds
-unsound and yanked crates, which have no alert. GitHub disables schedules in public
+unsound and yanked crates, which often have no alert. GitHub disables schedules in public
 repositories after 60 days without activity, but alerts keep working.
 
 The Rust version is pinned in `engine/rust-toolchain.toml` for CI and releases,
