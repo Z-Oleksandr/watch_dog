@@ -50,6 +50,7 @@ export class ControlPanel {
     #resizeObserver = null;
     #contextLost = false;
     #onUnassigned;
+    #redraw = { onChange: () => this.requestRender() };
 
     buttons = [];
     toggles = [];
@@ -159,12 +160,14 @@ export class ControlPanel {
                 scene.add(model);
 
                 const mixer = new AnimationMixer(model);
-                const label = new Label(`T_Switch ${i}`, CONTROL_LABEL);
+                const label = this.#createLabel(`T_Switch ${i}`, CONTROL_LABEL);
                 label.mesh.position.set(x, LABEL_Y, 0);
                 scene.add(label.mesh);
 
                 const animation = this.#clipAction(mixer, gltf, 1);
-                this.toggles.push(new ToggleSwitch(i, model, animation, mixer, label));
+                this.toggles.push(
+                    new ToggleSwitch(i, model, animation, mixer, label, this.#redraw)
+                );
             })
         );
         this.toggles.sort((a, b) => a.number - b.number);
@@ -183,12 +186,12 @@ export class ControlPanel {
                 scene.add(model);
 
                 const mixer = new AnimationMixer(model);
-                const label = new Label(`Button ${CONTROL_COUNT - 1 - i}`, CONTROL_LABEL);
+                const label = this.#createLabel(`Button ${CONTROL_COUNT - 1 - i}`, CONTROL_LABEL);
                 label.mesh.position.set(x, LABEL_Y, 0);
                 scene.add(label.mesh);
 
                 const animation = this.#clipAction(mixer, gltf, BUTTON_ANIM_SPEED);
-                this.buttons.push(new Button(i, model, animation, mixer, label));
+                this.buttons.push(new Button(i, model, animation, mixer, label, this.#redraw));
             })
         );
         // Button 0 is the rightmost, matching the historical layout.
@@ -209,16 +212,18 @@ export class ControlPanel {
                 scene.add(model);
 
                 const mixer = new AnimationMixer(model);
-                const label = new Label(INDICATOR_LABELS[i], INDICATOR_LABEL);
+                const label = this.#createLabel(INDICATOR_LABELS[i], INDICATOR_LABEL);
                 label.mesh.position.set(0, y - INDICATOR_LABEL_OFFSET_Y, 0);
                 scene.add(label.mesh);
 
-                this.indicators.push(
-                    new Indicator(i, model, mixer, label, { onChange: () => this.requestRender() })
-                );
+                this.indicators.push(new Indicator(i, model, mixer, label, this.#redraw));
             })
         );
         this.indicators.sort((a, b) => a.number - b.number);
+    }
+
+    #createLabel(text, size) {
+        return new Label(text, { ...size, ...this.#redraw });
     }
 
     #clipAction(mixer, gltf, timeScale) {
@@ -322,7 +327,6 @@ export class ControlPanel {
 
         const toggle = this.toggles.find((t) => t.model === target);
         if (toggle) {
-            this.requestRender();
             toggle.toggle().then((ran) => {
                 if (!ran) this.#onUnassigned("toggle");
             });
@@ -330,7 +334,6 @@ export class ControlPanel {
         }
         const button = this.buttons.find((b) => b.model === target);
         if (button) {
-            this.requestRender();
             if (!button.press()) {
                 this.#onUnassigned("button");
             }

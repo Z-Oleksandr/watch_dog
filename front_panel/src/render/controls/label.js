@@ -15,13 +15,24 @@ export class Label {
     #height;
     #fontSize;
     #borderWidth;
+    #onChange;
 
-    constructor(text, { width = 200, height = 100, fontSize = 18, borderWidth = 4 } = {}) {
+    /**
+     * @param {string} text
+     * @param {{ width?: number, height?: number, fontSize?: number, borderWidth?: number,
+     *           onChange?: () => void }} [options] `onChange` runs after every redraw: the
+     *     scene renders on demand, so a new texture stays invisible until a frame is requested.
+     */
+    constructor(
+        text,
+        { width = 200, height = 100, fontSize = 18, borderWidth = 4, onChange = () => {} } = {}
+    ) {
         this.#text = text;
         this.#width = width;
         this.#height = height;
         this.#fontSize = fontSize;
         this.#borderWidth = borderWidth;
+        this.#onChange = onChange;
 
         this.#canvas = document.createElement("canvas");
         this.#canvas.width = width;
@@ -78,9 +89,11 @@ export class Label {
         ctx.textBaseline = "middle";
         ctx.fillText(this.#text, w / 2, h / 2 + this.#fontSize * 0.08);
         this.#texture.needsUpdate = true;
+        this.#onChange();
     }
 
     dispose() {
+        this.#onChange = () => {};
         this.#texture.dispose();
         this.#mesh.geometry.dispose();
         this.#mesh.material.dispose();
