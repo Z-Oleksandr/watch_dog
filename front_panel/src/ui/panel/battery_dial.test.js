@@ -4,6 +4,8 @@ import { describe, expect, it, vi } from "vitest";
 import { fakeCanvas } from "../../../test/fake_canvas.js";
 import { createBatteryGauge, showBattery } from "./battery_dial.js";
 
+const LIT_AC = { text: "AC", alert: false, isLit: true };
+
 function shown(battery) {
     const gauge = {
         set: vi.fn(),
@@ -15,7 +17,7 @@ function shown(battery) {
     return {
         value: gauge.set.mock.calls[0][0],
         unit: gauge.setUnit.mock.calls[0][0],
-        power: gauge.setAuxReading.mock.calls[0][0]?.text ?? null,
+        power: gauge.setAuxReading.mock.calls[0][0],
         alert: gauge.setForcedAlert.mock.calls[0][0],
     };
 }
@@ -42,8 +44,8 @@ describe("showBattery", () => {
     });
 
     it("marks_external_power_and_charging", () => {
-        expect(shown(reading(80, true))).toMatchObject({ power: "AC", unit: "%" });
-        expect(shown(reading(64, true, true))).toMatchObject({ power: "AC", unit: "% +" });
+        expect(shown(reading(80, true))).toMatchObject({ power: LIT_AC, unit: "%" });
+        expect(shown(reading(64, true, true))).toMatchObject({ power: LIT_AC, unit: "% +" });
     });
 
     it.each([

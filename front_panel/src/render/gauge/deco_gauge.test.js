@@ -51,6 +51,13 @@ describe("DecoGauge", () => {
         expect([whileMoving, activeCount()]).toEqual([1, 0]);
     });
 
+    it("redraws_a_reading_above_the_hub_when_only_its_light_changes", () => {
+        make({ max: 100 }).setAuxReading({ text: "AC", alert: false });
+        canvas.texts.length = 0;
+        gauge.setAuxReading({ text: "AC", alert: false, isLit: true });
+        expect(canvas.texts).toContain("AC");
+    });
+
     it("announces_the_value_as_the_readout_words_it", () => {
         make({ max: 1000, format: (v) => v.toFixed(1) }).set(0.24);
         expect(root.getAttribute("aria-valuenow")).toBe("0.2");

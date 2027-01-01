@@ -123,13 +123,21 @@ export class DecoGauge {
 
     /**
      * Shows a small secondary reading above the hub (e.g. a drive temperature),
-     * or clears it with null. Redraws only when the reading changes.
-     * @param {{ text: string, alert: boolean } | null} reading
+     * or clears it with null. `isLit` makes it glow. Redraws only on a change.
+     * @param {{ text: string, alert: boolean, isLit?: boolean } | null} reading
      */
     setAuxReading(reading) {
         const current = this.#auxReading;
-        const next = reading ? { text: reading.text, alert: Boolean(reading.alert) } : null;
-        if (current?.text === next?.text && current?.alert === next?.alert) {
+        const next = reading && {
+            text: reading.text,
+            alert: Boolean(reading.alert),
+            isLit: Boolean(reading.isLit),
+        };
+        const isSame =
+            current?.text === next?.text &&
+            current?.alert === next?.alert &&
+            current?.isLit === next?.isLit;
+        if (isSame) {
             return;
         }
         this.#auxReading = next;

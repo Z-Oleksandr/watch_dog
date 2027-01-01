@@ -27,8 +27,8 @@ export function createBatteryGauge(root) {
 }
 
 /**
- * Shows the battery of a stats frame, or that there is no reading. `AC` above
- * the hub means mains power, a plus after the charge that it is rising.
+ * Shows the battery of a stats frame, or that there is no reading. A lit `AC`
+ * above the hub means mains power, a plus after the charge that it is rising.
  * @param {DecoGauge} gauge
  * @param {{ percent: number, external_power: boolean, charging: boolean } | null} battery
  */
@@ -36,7 +36,7 @@ export function showBattery(gauge, battery) {
     const isPowered = battery !== null && battery.external_power;
     const isLow = battery !== null && Math.round(battery.percent) <= LOW_PERCENT;
     gauge.setForcedAlert(isLow && !isPowered);
-    gauge.setAuxReading(isPowered ? { text: "AC", alert: false } : null);
+    gauge.setAuxReading(isPowered ? { text: "AC", alert: false, isLit: true } : null);
     gauge.setUnit(battery?.charging ? CHARGING_UNIT : UNIT);
     gauge.set(battery === null ? null : battery.percent);
 }
