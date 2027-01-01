@@ -8,9 +8,10 @@ const LIST_TIMEOUT_MS = 5000;
  * "docker log": fetch the container list, pick one with +/- and start its
  * output stream into a portal.
  * @param {import("./context.js").PanelContext} ctx
+ * @param {AbortSignal} signal  Aborted when the operator leaves the function.
  * @param {() => void} onDone
  */
-export async function startContainerStdout(ctx, onDone) {
+export async function startContainerStdout(ctx, signal, onDone) {
     const { display, controls, transport, streams, portals, stores } = ctx;
 
     display.writeLine("Getting containers list...");
@@ -23,11 +24,13 @@ export async function startContainerStdout(ctx, onDone) {
             LIST_TIMEOUT_MS
         );
     } catch (err) {
+        if (signal.aborted) return;
         log.warn("docker", "container list not received", { err });
         display.writeLine("No container list received from engine");
         onDone();
         return;
     }
+    if (signal.aborted) return;
 
     streams.setContainerNames(frame.list);
     const containers = streams.containers();

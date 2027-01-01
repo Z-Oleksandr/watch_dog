@@ -1,3 +1,4 @@
+import { Activity } from "./activity.js";
 import { spawnChart, showLatestChart } from "./chart_picker.js";
 import { startContainerStdout } from "./docker_stream.js";
 import { startLogger } from "./logging.js";
@@ -16,58 +17,107 @@ export function installMenu(ctx) {
     const [button0, button1, button2] = controls.buttons;
     const [functionsToggle, extButtonsToggle, netTestToggle] = controls.toggles;
 
-    button0.setDefault(() => spawnChart(ctx), "get chart");
+    const activity = new Activity();
+
+    button0.setDefault(() => spawnChart(ctx, activity.begin()), "get chart");
     button1.setDefault(() => display.clear(), "clear D2");
     button2.setDefault(() => resetConnection(ctx), "reset WS");
 
-    const backToFunctions = () => showExtraFunctions();
-
-    function enableExtraFunctions() {
-        display.writeLine("Enable extra functions");
-        button0.assign(() => {
-            display.writeLine("Start logging setup");
-            setTimeout(() => startLogger(ctx, backToFunctions), FEATURE_START_DELAY_MS);
-        }, "logging");
-        button1.assign(() => {
-            display.writeLine("Start container stdout");
-            setTimeout(() => startContainerStdout(ctx, backToFunctions), FEATURE_START_DELAY_MS);
-        }, "docker log");
-        button2.assign(() => display.writeLine("Nothing here for now."), "button 2");
-    }
-
-    function showExtraFunctions() {
-        if (extButtonsToggle.state) {
-            extButtonsToggle.toggle().then(enableExtraFunctions);
-        } else {
-            enableExtraFunctions();
-        }
-    }
-
-    function hideExtraFunctions() {
-        controls.resetButtons();
+    function leaveFunction() {
+        activity.end();
         if (display.isPending) {
             display.pendingChoice("Canceled", true);
         }
-        display.writeLine("Disable extra functions");
     }
 
-    function enableExtButtons() {
-        button0.assign(() => showLatestChart(ctx), "latest log");
+    /** @param {(signal: AbortSignal) => void} start */
+    function startAfter(line, start) {
+        const signal = activity.begin();
+        display.writeLine(line);
+        setTimeout(() => {
+            if (!signal.aborted) {
+                start(signal);
+            }
+        }, FEATURE_START_DELAY_MS);
+    }
+
+    function enableExtraFunctions() {
+        display.writeLine("Enable extra functions");
+        assignFunctionButtons();
+    }
+
+    function assignFunctionButtons() {
+        button0.assign(
+            () => startAfter("Start logging setup", () => startLogger(ctx, enableExtraFunctions)),
+            "logging"
+        );
+        button1.assign(
+            () =>
+                startAfter("Start container stdout", (signal) =>
+                    startContainerStdout(ctx, signal, enableExtraFunctions)
+                ),
+            "docker log"
+        );
+        button2.assign(() => display.writeLine("Nothing here for now."), "button 2");
+    }
+
+    function assignExtButtons() {
+        button0.assign(() => showLatestChart(ctx, activity.begin()), "latest log");
         button1.assign(() => display.scrollUp(), "scroll up");
         button2.assign(() => display.scrollDown(), "scroll down");
     }
 
-    functionsToggle.setDefault(showExtraFunctions, hideExtraFunctions, "functions");
+    /**
+     * Ends the running function and gives the buttons the meaning that the
+     * switches ask for now, however quickly they were flipped.
+     */
+    function followSwitches() {
+        leaveFunction();
+        if (extButtonsToggle.state) {
+            assignExtButtons();
+        } else if (functionsToggle.state) {
+            assignFunctionButtons();
+        } else {
+            controls.resetButtons();
+        }
+    }
+
+    /**
+     * Leaves the buttons alone when the other menu has already taken them over,
+     * since assigning them again would drop a press that has just begun.
+     */
+    function followUnlessReplacedBy(otherToggle) {
+        if (!otherToggle.state) {
+            followSwitches();
+        }
+    }
+
+    /** The two menus exclude each other. */
+    function switchOff(toggle) {
+        if (toggle.state) {
+            toggle.toggle();
+        }
+    }
+
+    functionsToggle.setDefault(
+        () => {
+            switchOff(extButtonsToggle);
+            followSwitches();
+            display.writeLine("Enable extra functions");
+        },
+        () => {
+            followUnlessReplacedBy(extButtonsToggle);
+            display.writeLine("Disable extra functions");
+        },
+        "functions"
+    );
 
     extButtonsToggle.setDefault(
         () => {
-            if (functionsToggle.state) {
-                functionsToggle.toggle().then(enableExtButtons);
-            } else {
-                enableExtButtons();
-            }
+            switchOff(functionsToggle);
+            followSwitches();
         },
-        () => controls.resetButtons(),
+        () => followUnlessReplacedBy(functionsToggle),
         "ext buttons"
     );
 
