@@ -36,7 +36,7 @@
 Every rule below follows from how the engine actually runs:
 
 - **Single binary, single instance per host.** Shipped as a prebuilt executable for Linux x86_64, Windows x86_64 and macOS arm64, started by the front_panel npm scripts from `engine/app_<os>/` and usually kept alive by a process manager (pm2).
-- **One protocol: WebSocket on `0.0.0.0:8999` by default.** The browser panel (served separately by `front_panel` on port 9000) connects directly to the engine.
+- **One protocol: WebSocket on `0.0.0.0:8999` by default.** The browser panel is served separately by `front_panel` on port 9000, which also forwards the panel's WebSocket (`/ws`) to the engine.
 - **Unauthenticated, LAN-facing.** Any device that can reach the port can connect. The engine is therefore read-only by design (see [Security](#16-security)).
 - **Runs for months.** Anything that grows without bound (memory, tasks, file handles, log files) is a bug, even if it takes weeks to show up.
 - **Shares the machine it monitors.** Its own CPU, memory and I/O cost is part of what it reports. Idle cost must be ~zero and active cost must not scale with the number of open browsers.
@@ -99,6 +99,7 @@ src/
 ├── ws/
 │   ├── mod.rs           ← AppContext, IncomingMessage
 │   ├── connection.rs    ← Per-connection lifecycle: admission, handshake, static payloads, stream, keepalive
+│   ├── origin.rs        ← Which web pages may connect: the `Origin` check and its throttled log line
 │   ├── read.rs          ← Inbound message loop and request dispatch
 │   └── sink.rs          ← Shared, timeout-bounded outbound half of a socket
 ├── logfiles/            ← Recording, listing and replaying stat logs
@@ -276,6 +277,8 @@ Every resource driven by clients has an explicit upper bound defined in `config.
 | Resource | Bound | Mechanism |
 | --- | --- | --- |
 | Concurrent connections | `MAX_CONNECTIONS` (32) | `Semaphore::try_acquire_owned`; excess refused before the handshake |
+| Handshake duration | `HANDSHAKE_TIMEOUT` (5 s) | `timeout` around the handshake; a silent client loses its slot |
+| Warnings about refused pages | One per `REFUSAL_LOG_INTERVAL` (60 s) | `RefusalLog` counts the rest |
 | Inbound message / frame size | `MAX_MESSAGE_SIZE` (64 KiB) | `WebSocketConfig` |
 | Read buffer per connection | `READ_BUFFER_SIZE` (4 KiB) | `WebSocketConfig`; allocated up front |
 | Outbound stats backlog per client | `BROADCAST_CAPACITY` (100) | `broadcast` channel drops oldest frames |
@@ -377,6 +380,7 @@ Units are part of the wire contract and are consistent per field:
 | --- | --- | --- |
 | `WATCH_DOG_ADDR` | `0.0.0.0:8999` | Bind address |
 | `WATCH_DOG_LOG` (falls back to `RUST_LOG`) | `info` | Log level |
+| `WATCH_DOG_ALLOWED_ORIGINS` | none | Web origins accepted besides the panel's own page |
 
 **Rules:**
 
@@ -453,7 +457,7 @@ The engine exposes host telemetry to anyone who can reach its port. Accepted: re
 1. **Read-only surface.** No message type may execute commands, modify files outside `LOG_DIR`, change system state, or mutate Docker. Any future control feature requires authentication first.
 2. **Operators control exposure.** The bind address is configurable; documentation recommends `127.0.0.1` when remote access isn't needed, and firewalling port 8999 to the LAN otherwise. The engine must never be exposed to the internet.
 3. **Resource exhaustion is a security issue.** Every client-driven resource is bounded (see [Resource Bounds](#8-resource-bounds--websocket-discipline)).
-4. **Cross-site WebSocket hijacking**: browsers don't apply same-origin policy to WebSockets, so any web page a LAN user visits could connect to the engine. The handshake should validate the `Origin` header against the panel's origin (configurable).
+4. **Cross-site WebSocket hijacking**: browsers don't apply same-origin policy to WebSockets, so any web page a LAN user visits could connect to the engine. The handshake (`ws::origin`) therefore accepts a request with an `Origin` header only if its host and port equal those of the `Host` header, or if the origin is listed in `WATCH_DOG_ALLOWED_ORIGINS`; everything else gets a 403. Requests without an `Origin` do not come from a browser page and are accepted. The engine cannot see whether a proxy in front uses TLS, so a page on port 80 of the same host name counts as the panel on port 443.
 5. **No path traversal, no injection**: client input is only ever a lookup key (see [Input Validation](#5-input-validation)).
 6. **Least privilege**: the engine must work as an unprivileged user. Docker access requires membership in the `docker` group, which is root-equivalent; document it as an opt-in trade-off, never require it.
 7. **No `unsafe` code.** The crate should declare `#![forbid(unsafe_code)]`.
@@ -499,7 +503,7 @@ Supported targets: **Linux x86_64** (primary — headless servers), **Windows x8
 4. **Use explicit assertions** (`assert_eq!`, `assert!(matches!(..))`). `.expect("why this can't fail")` is allowed in tests; bare `.unwrap()` is not.
 5. **One logical behavior per test, with a descriptive name**: `registry_refuses_a_duplicate_channel`, not `test_registry`.
 6. **Every bug fix adds a regression test** that fails without the fix.
-7. **Protocol-level integration tests** cover the connection lifecycle over a real local socket (`ws::connection::tests`): first message is `data_type` 0, then 2; oversize messages are rejected; the connection limit is enforced; shutdown sends a close frame. Changes to the lifecycle extend them.
+7. **Protocol-level integration tests** cover the connection lifecycle over a real local socket (`ws::connection::tests`): first message is `data_type` 0, then 2; oversize messages are rejected; the connection limit is enforced; foreign pages get a 403 and silent clients are dropped; shutdown sends a close frame. Changes to the lifecycle extend them.
 8. **Tests are deterministic**: no dependence on the host's real hardware values, wall-clock timing, or network. Use `tokio::time::pause()` for time-based logic.
 9. **`cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked` pass before every commit.**
 
@@ -545,7 +549,7 @@ Places where the current code does not yet meet these rules. Fix them opportunis
 2. **Truncating casts of client input**: `incoming.message as u32` in `ws::read` for `get_log_data` and `stop_container_output`. Use `u32::try_from` ([§5](#5-input-validation)).
 3. **Container channel collides with `data_type` 0**: container index 0 encodes to channel 0, the same value as the `SystemData` message ([§6](#6-wire-protocol-contract), rule 2).
 4. **Non-atomic log writes**: `write_json` truncates and rewrites the target file in place; a crash mid-write corrupts the recording ([§11](#11-file-system--recorded-logs)).
-5. **No `Origin` validation** on the WebSocket handshake ([§16](#16-security), rule 4).
+5. **DNS rebinding passes the `Origin` check** ([§16](#16-security), rule 4): a hostile site that points its own name at this machine after its page has loaded sends an `Origin` and a `Host` that agree, on the panel's port 9000 as well as on the engine's port 8999. Closing it means accepting only known host names, which breaks the panel for everyone who uses their own domain until they list it.
 6. **No `#![forbid(unsafe_code)]`** at the crate root ([§16](#16-security)).
 7. **Committed runtime data**: `engine/log_2024-12-28_*.json` are old recorded logs in the source tree ([§20](#20-version-control--releases), rule 4).
 8. **Log retention**: nothing limits the number or total size of files in `LOG_DIR`.
@@ -554,4 +558,4 @@ Places where the current code does not yet meet these rules. Fix them opportunis
 
 ---
 
-**Last Updated**: 2026-12-31
+**Last Updated**: 2027-01-01

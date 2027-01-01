@@ -1,4 +1,4 @@
-use std::env;
+use std::env::{self, VarError};
 use std::time::Duration;
 
 use log::warn;
@@ -70,6 +70,19 @@ pub const READ_BUFFER_SIZE: usize = 4 * 1024;
 /// Upper bound on concurrent WebSocket connections.
 pub const MAX_CONNECTIONS: usize = 32;
 
+/// How long a client may take to complete the WebSocket handshake. Until then
+/// it occupies a connection slot, so silent clients could lock everyone out.
+/// Kept below `SHUTDOWN_GRACE`.
+pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Shortest time between two warnings about refused web pages. A page can
+/// reconnect many times a second, which would otherwise fill the log.
+pub const REFUSAL_LOG_INTERVAL: Duration = Duration::from_secs(60);
+
+/// Longest part of a request header repeated in the log. Real origins and host
+/// names are far shorter, but a client may send up to 64 KiB.
+pub const MAX_LOGGED_HEADER_CHARS: usize = 200;
+
 /// Longest container log line buffered while TTY output is reassembled into
 /// lines. Docker's log drivers split entries at the same size, so a longer
 /// line is forwarded in pieces rather than held without limit.
@@ -96,6 +109,19 @@ pub fn bind_addr() -> String {
             DEFAULT_BIND_ADDR.to_string()
         }
         Err(_) => DEFAULT_BIND_ADDR.to_string(),
+    }
+}
+
+/// Extra web origins that may connect besides the panel's own page, as the
+/// comma-separated list in `WATCH_DOG_ALLOWED_ORIGINS`. Empty when unset.
+pub fn allowed_origins() -> String {
+    match env::var("WATCH_DOG_ALLOWED_ORIGINS") {
+        Ok(origins) if !origins.trim().is_empty() => origins,
+        Err(VarError::NotPresent) => String::new(),
+        Ok(_) | Err(VarError::NotUnicode(_)) => {
+            warn!("WATCH_DOG_ALLOWED_ORIGINS is set but empty or unreadable, ignoring it");
+            String::new()
+        }
     }
 }
 

@@ -119,14 +119,15 @@ describe("createWsProxy", () => {
         socket.destroy();
     });
 
-    it("forwards_path_query_and_host_unchanged", async () => {
+    it("forwards_path_query_host_and_origin_unchanged", async () => {
         engineRequests.length = 0;
         const { socket } = await requestUpgrade(frontPort, "/ws?stream=1", {
             Host: "panel.local:9000",
+            Origin: "http://panel.local:9000",
         });
         expect(engineRequests[0]).toMatchObject({
             url: "/ws?stream=1",
-            headers: { host: "panel.local:9000" },
+            headers: { host: "panel.local:9000", origin: "http://panel.local:9000" },
         });
         expect(engineRequests[0].headers["x-forwarded-for"]).toBeUndefined();
         socket.destroy();

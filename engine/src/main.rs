@@ -24,6 +24,7 @@ mod ws;
 use docker_mon::DockerMonitor;
 use logfiles::recorder::Recorder;
 use system_info::SystemInfoTemplate;
+use ws::origin::OriginPolicy;
 use ws::AppContext;
 
 #[tokio::main]
@@ -82,6 +83,7 @@ async fn main() -> ExitCode {
         tracker: tracker.clone(),
         shutdown: shutdown.clone(),
         connection_slots: Arc::new(Semaphore::new(config::MAX_CONNECTIONS)),
+        origins: OriginPolicy::new(&config::allowed_origins()),
     });
 
     accept_loop(listener, ctx, shutdown.clone()).await;

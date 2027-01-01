@@ -6,6 +6,7 @@ use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
 pub mod connection;
+pub mod origin;
 pub mod read;
 pub mod sink;
 
@@ -15,6 +16,7 @@ use crate::logfiles::LogIndex;
 use crate::sampler::StatsSender;
 use crate::system_info::SystemInfoTemplate;
 use crate::topology::Topology;
+use crate::ws::origin::OriginPolicy;
 
 /// A request from the front-end. `message` carries every parameter the panel
 /// sends, encoded as a number.
@@ -36,4 +38,5 @@ pub struct AppContext {
     pub tracker: TaskTracker,
     pub shutdown: CancellationToken,
     pub connection_slots: Arc<Semaphore>,
+    pub origins: OriginPolicy,
 }
