@@ -30,6 +30,7 @@
     --ruby: #c03546;
     --glow: #ffb84d;
     --steel: #5b8cbe;
+    --phosphor: #33ff33;
     --lacquer-warm: #14120c;
     --face-center: #1c1b20;
     --face-edge: #08080a;
@@ -418,8 +419,8 @@ body {
 }
 
 .display2Row {
-    color: var(--amber);
-    text-shadow: 0 0 5px rgba(224, 160, 32, 0.45);
+    color: var(--phosphor);
+    text-shadow: 0 0 5px color-mix(in srgb, var(--phosphor) 45%, transparent);
     font-family: orbitron;
     font-size: 1.5vh;
     line-height: 1.65;
