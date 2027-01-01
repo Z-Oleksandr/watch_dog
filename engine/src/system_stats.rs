@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use serde::Serialize;
 use sysinfo::System;
 
+use crate::battery::BatteryStatus;
 use crate::helpers::is_initialized_disk;
 use crate::topology::{HardwareHandles, Topology};
 
@@ -32,6 +33,10 @@ pub struct SystemStats {
     /// `DISK_TEMP_INTERVAL`. Omitted when no disk has a sensor.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     disks_temperatures: Vec<Option<f32>>,
+    /// The internal battery, refreshed every `BATTERY_INTERVAL`; `null` when
+    /// the last read failed. Omitted on a machine without one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    battery: Option<Option<BatteryStatus>>,
 }
 
 /// Refreshes only what the payload actually contains.
@@ -47,6 +52,7 @@ pub fn collect(
     topology: &Topology,
     temperatures: Vec<f32>,
     disks_temperatures: Vec<Option<f32>>,
+    battery: Option<Option<BatteryStatus>>,
 ) -> SystemStats {
     handles.system.refresh_cpu_usage();
     handles.system.refresh_memory();
@@ -102,6 +108,7 @@ pub fn collect(
         uptime,
         temperatures,
         disks_temperatures,
+        battery,
     }
 }
 
@@ -133,5 +140,43 @@ mod tests {
         ];
         let counted = HashSet::from(["eth0".to_string(), "eth1".to_string()]);
         assert_eq!(total_traffic(interfaces.into_iter(), &counted), (6, 5));
+    }
+
+    fn json_with(battery: Option<Option<BatteryStatus>>) -> String {
+        let stats = SystemStats {
+            data_type: 1,
+            cpu_usage: Vec::new(),
+            ram_total: 0,
+            ram_used: 0,
+            disks_used_space: Vec::new(),
+            network_received: 0,
+            network_transmitted: 0,
+            uptime: 0,
+            temperatures: Vec::new(),
+            disks_temperatures: Vec::new(),
+            battery,
+        };
+        serde_json::to_string(&stats).expect("stats serialize")
+    }
+
+    #[test]
+    fn a_machine_without_a_battery_sends_no_battery_field() {
+        assert!(!json_with(None).contains("battery"));
+    }
+
+    #[test]
+    fn a_failed_battery_read_is_sent_as_null() {
+        assert!(json_with(Some(None)).ends_with(r#""battery":null}"#));
+    }
+
+    #[test]
+    fn a_battery_reading_is_sent_with_its_power_source() {
+        let status = BatteryStatus {
+            percent: 80.0,
+            external_power: true,
+            charging: false,
+        };
+        assert!(json_with(Some(Some(status)))
+            .ends_with(r#""battery":{"percent":80.0,"external_power":true,"charging":false}}"#));
     }
 }

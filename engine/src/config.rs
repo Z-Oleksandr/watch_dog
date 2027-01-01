@@ -24,6 +24,14 @@ pub const TEMP_INTERVAL: Duration = Duration::from_secs(5);
 /// query for a SATA drive through `drivetemp`.
 pub const DISK_TEMP_INTERVAL: Duration = Duration::from_secs(30);
 
+/// A battery's charge moves by a percent in minutes at most, but plugging in or
+/// pulling the charger should show on the panel without a long wait.
+pub const BATTERY_INTERVAL: Duration = Duration::from_secs(10);
+
+/// How long a battery call may take, normally about a millisecond, before the
+/// panel shows that there is no reading. At startup it means no battery.
+pub const BATTERY_READ_LIMIT: Duration = Duration::from_secs(5);
+
 /// Warning threshold for spinning disks, in °C. HDD datasheets rate operation
 /// up to 55-60 °C and failure rates rise well before that, so the drive's own
 /// (usually 60-65 °C) limit would warn too late.
@@ -139,6 +147,13 @@ pub fn disk_temp_every_n_ticks() -> u32 {
     ((disk_temps / stats).max(1)) as u32
 }
 
+/// Number of stats frames between battery reads.
+pub fn battery_every_n_ticks() -> u32 {
+    let stats = STATS_INTERVAL.as_millis().max(1);
+    let battery = BATTERY_INTERVAL.as_millis().max(1);
+    ((battery / stats).max(1)) as u32
+}
+
 /// Number of stats frames between recorder samples.
 pub fn log_sample_every_n_ticks() -> u32 {
     let stats = STATS_INTERVAL.as_millis().max(1);
@@ -158,6 +173,11 @@ mod tests {
     #[test]
     fn disk_temp_cadence_is_thirty_stats_ticks() {
         assert_eq!(disk_temp_every_n_ticks(), 30);
+    }
+
+    #[test]
+    fn battery_cadence_is_ten_stats_ticks() {
+        assert_eq!(battery_every_n_ticks(), 10);
     }
 
     #[test]

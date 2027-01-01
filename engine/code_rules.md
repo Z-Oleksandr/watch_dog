@@ -94,6 +94,8 @@ src/
 ├── system_stats.rs      ← Per-tick collection (blocking; called only from spawn_blocking)
 ├── system_info.rs       ← Static host description, probed once
 ├── temperatures.rs      ← Sensor discovery, filtering and reading
+├── battery.rs           ← Internal battery: presence, charge, external power (blocking)
+├── battery_monitor.rs   ← Background battery reads on their own thread, with a time limit
 ├── net_interfaces.rs    ← Which interfaces the network totals are made of
 ├── disk_temps/          ← Drive temperatures and per-drive thresholds: Linux hwmon via sysfs discovery, macOS internal SSD sensor
 ├── helpers.rs           ← Small pure helpers (disk filtering)
@@ -201,8 +203,8 @@ Every outbound message carries a numeric `data_type`:
 
 | `data_type` | Payload | Sent |
 | --- | --- | --- |
-| `0` | `SystemData` — CPUs, disks, RAM, temperature sensors, optional `disks_temp_warning` | First message of every connection |
-| `1` | `SystemStats` — live readings, optional `disks_temperatures` (refreshed every `DISK_TEMP_INTERVAL`) | Every `STATS_INTERVAL` after `CLIENT_STREAM_DELAY` |
+| `0` | `SystemData` — CPUs, disks, RAM, temperature sensors, optional `disks_temp_warning` and `has_battery` | First message of every connection |
+| `1` | `SystemStats` — live readings, optional `disks_temperatures` (refreshed every `DISK_TEMP_INTERVAL`) and `battery` (every `BATTERY_INTERVAL`) | Every `STATS_INTERVAL` after `CLIENT_STREAM_DELAY` |
 | `2` | `SystemInfo` — host description, uptime, Docker version | Second message of every connection |
 | `3` | Log list | Reply to `get_log_list` |
 | `4` | Log data | Reply to `get_log_data` |
@@ -216,7 +218,7 @@ Inbound messages are `{ "type": "<name>", "message": <u64> }` with types `start_
 1. **This table is updated in the same change** that adds, removes or alters a message.
 2. **New `data_type` values must not collide** with existing ones or with the container channel range.
 3. **Message order is part of the contract**: `0` then `2` then, after the boot delay, `1`. The front-end builds its gauges from `0` and indexes later readings against it.
-4. **Positional arrays are part of the contract**: `disks_used_space[i]`, `disks_temperatures[i]` and `disks_temp_warning[i]` ↔ `disks_space[i]`, `temperatures[i]` ↔ `temp_sensors[i]`, for the life of the process. `null` marks a disk without a drive temperature; both drive-temperature fields are omitted when no disk has a sensor.
+4. **Positional arrays are part of the contract**: `disks_used_space[i]`, `disks_temperatures[i]` and `disks_temp_warning[i]` ↔ `disks_space[i]`, `temperatures[i]` ↔ `temp_sensors[i]`, for the life of the process. `null` marks a disk without a drive temperature; both drive-temperature fields are omitted when no disk has a sensor. `battery` follows the same pattern: `null` after a failed read, omitted (like `has_battery`) on a machine without a battery.
 5. **Field order is part of the contract where the front-end relies on it** (`SystemInfo` is laid out by key order). Don't reorder struct fields casually.
 6. **Stable sentinel values stay stable** (`DOCKER_UNAVAILABLE = "false"` is displayed verbatim).
 7. **Breaking changes** (removing/renaming a field, changing a type, unit, meaning or order) are made in lockstep with `front_panel` and use a `!` conventional commit so the release is a major bump.
@@ -243,11 +245,12 @@ let sampled = tokio::task::spawn_blocking(move || {
 **Rules:**
 
 1. All `sysinfo` refreshes, `WalkDir` scans, `which` lookups and `std::fs` calls run in `spawn_blocking` (or use `tokio::fs`).
-2. Never `std::thread::sleep` — use `tokio::time::sleep` / `interval`.
-3. Never hold a `std::sync::Mutex` guard across `.await`. Use `tokio::sync::Mutex` when a lock must span an await, and keep every critical section as short as possible — copy what you need out and drop the guard.
-4. Any lock that is held across I/O (the `ConnectionSink` write lock) must have both the acquisition and the I/O bounded by a timeout.
-5. `interval`s set `MissedTickBehavior` explicitly (`Delay` for sampling and keepalive) so a stall does not produce a burst of catch-up ticks.
-6. Atomics use the weakest *correct* ordering and a comment when the choice is non-obvious; flags guarding "only one at a time" use `compare_exchange`.
+2. A platform call that may never return (the battery library) runs on a plain thread with a time limit, as in `battery_monitor`. The runtime waits for `spawn_blocking` tasks on exit, so there it would keep the engine from stopping.
+3. Never `std::thread::sleep` — use `tokio::time::sleep` / `interval`.
+4. Never hold a `std::sync::Mutex` guard across `.await`. Use `tokio::sync::Mutex` when a lock must span an await, and keep every critical section as short as possible — copy what you need out and drop the guard.
+5. Any lock that is held across I/O (the `ConnectionSink` write lock) must have both the acquisition and the I/O bounded by a timeout.
+6. `interval`s set `MissedTickBehavior` explicitly (`Delay` for sampling and keepalive) so a stall does not produce a burst of catch-up ticks.
+7. Atomics use the weakest *correct* ordering and a comment when the choice is non-obvious; flags guarding "only one at a time" use `compare_exchange`.
 
 ### Task Lifecycle
 
@@ -310,7 +313,7 @@ The engine is a guest on the machine it measures.
 1. **Sample once, serialize once, broadcast `Arc`s.** Cost must be O(1) in the number of connected clients for sampling and serialization; per-client work is limited to sending an already-built frame.
 2. **Zero cost when idle.** The sampler skips all work while `receiver_count() == 0`. New periodic work must follow the same rule or justify why it can't.
 3. **Refresh only what is reported.** Never call `System::refresh_all()` or refresh processes — they walk every process on the host. Use targeted refreshes (`refresh_cpu_usage`, `refresh_memory`, `disks.refresh`, `networks.refresh`).
-4. **Expensive readings run on a slower cadence** (temperatures every `TEMP_INTERVAL`, drive temperatures every `DISK_TEMP_INTERVAL`) and cached values are reused in between. Cadences restart after an idle period so a new client never sees readings cached before it.
+4. **Expensive readings run on a slower cadence** (temperatures every `TEMP_INTERVAL`, drive temperatures every `DISK_TEMP_INTERVAL`, the battery every `BATTERY_INTERVAL`) and cached values are reused in between. Cadences restart after an idle period so a new client never sees readings cached before it.
 5. **Probe static data once at startup** (`Topology`, `SystemInfoTemplate`, Docker version); refresh only the parts that change (uptime).
 6. **No O(n²) growth over time.** Long-running jobs must not re-read, re-parse or re-sort accumulated data on every iteration.
 7. **Avoid allocations and clones on the per-tick path**; pre-size collections (`Vec::with_capacity`) where the size is known.
@@ -322,7 +325,7 @@ The engine is a guest on the machine it measures.
 
 ### Enumerate Once
 
-`topology::probe()` enumerates CPUs, disks and temperature sensors exactly once, and the resulting `HardwareHandles` are the only instances ever refreshed. `sysinfo` does not guarantee stable ordering across re-enumeration, and the front-end is positional, so **re-enumerating would silently attribute readings to the wrong gauge.** Hot-plugged hardware requires an engine restart; this is documented in the README and is the intended trade-off.
+`topology::probe()` enumerates CPUs, disks and temperature sensors exactly once (`main` looks for the battery before it, also once), and the resulting `HardwareHandles` are the only instances ever refreshed. `sysinfo` does not guarantee stable ordering across re-enumeration, and the front-end is positional, so **re-enumerating would silently attribute readings to the wrong gauge.** Hot-plugged hardware requires an engine restart; this is documented in the README and is the intended trade-off.
 
 ### Units
 
@@ -336,6 +339,7 @@ Units are part of the wire contract and are consistent per field:
 | `network_received`, `network_transmitted` | KB (10³ bytes) since previous tick, over the hardware interfaces (see `net_interfaces.rs`) |
 | `cpu_usage` | percent per logical CPU |
 | `temperatures`, `critical`, `disks_temperatures`, `disks_temp_warning` | °C |
+| `battery.percent` | percent of full charge |
 | `uptime` | seconds |
 
 **Rules:**

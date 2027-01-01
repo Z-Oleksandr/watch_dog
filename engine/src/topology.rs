@@ -29,6 +29,14 @@ pub struct SystemData {
     /// has one.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     disks_temp_warning: Vec<Option<f32>>,
+    /// Whether the live readings carry a `battery`. Omitted when they do not.
+    #[serde(skip_serializing_if = "is_false")]
+    has_battery: bool,
+}
+
+/// Leaves a flag out of the payload while it is not set.
+fn is_false(flag: &bool) -> bool {
+    !flag
 }
 
 /// The machine description plus everything the sampler needs to keep producing
@@ -42,6 +50,7 @@ pub struct Topology {
     pub counted_interfaces: HashSet<String>,
     pub temp_registry: TempSensorRegistry,
     pub disk_temp_registry: DiskTempRegistry,
+    pub has_battery: bool,
     /// `data_type` 0 payload, serialized once and shared by every connection.
     pub system_data_json: Arc<str>,
 }
@@ -72,9 +81,10 @@ impl fmt::Display for TopologyError {
 }
 
 /// Enumerates CPUs, memory, disks and temperature sensors exactly once.
+/// `has_battery` is looked up by the caller, because that call may hang.
 ///
 /// Performs blocking sysfs and procfs reads.
-pub fn probe() -> Result<(Topology, HardwareHandles), TopologyError> {
+pub fn probe(has_battery: bool) -> Result<(Topology, HardwareHandles), TopologyError> {
     let system = System::new_with_specifics(
         RefreshKind::new()
             .with_cpu(CpuRefreshKind::new().with_cpu_usage())
@@ -114,6 +124,7 @@ pub fn probe() -> Result<(Topology, HardwareHandles), TopologyError> {
         init_ram_total: system.total_memory() / 1_000_000,
         temp_sensors: temp_registry.sensors.clone(),
         disks_temp_warning: disk_temp_registry.warnings.clone(),
+        has_battery,
     };
 
     let system_data_json = match serde_json::to_string(&system_data) {
@@ -124,10 +135,15 @@ pub fn probe() -> Result<(Topology, HardwareHandles), TopologyError> {
     };
 
     info!(
-        "Detected {} cpu(s), {} disk(s), {} temperature sensor(s)",
+        "Detected {} cpu(s), {} disk(s), {} temperature sensor(s), {}",
         system_data.num_cpus,
         num_disks,
-        temp_registry.sensors.len()
+        temp_registry.sensors.len(),
+        if has_battery {
+            "a battery"
+        } else {
+            "no battery"
+        }
     );
 
     let topology = Topology {
@@ -135,6 +151,7 @@ pub fn probe() -> Result<(Topology, HardwareHandles), TopologyError> {
         counted_interfaces: counted_interfaces(networks.keys()),
         temp_registry,
         disk_temp_registry,
+        has_battery,
         system_data_json: Arc::from(system_data_json.as_str()),
     };
 
@@ -152,9 +169,33 @@ pub fn probe() -> Result<(Topology, HardwareHandles), TopologyError> {
 mod tests {
     use super::*;
 
+    fn json_with(has_battery: bool) -> String {
+        let data = SystemData {
+            data_type: 0,
+            num_cpus: 1,
+            num_disks: 0,
+            disks_space: Vec::new(),
+            init_ram_total: 0,
+            temp_sensors: Vec::new(),
+            disks_temp_warning: Vec::new(),
+            has_battery,
+        };
+        serde_json::to_string(&data).expect("system data serializes")
+    }
+
+    #[test]
+    fn a_battery_is_announced() {
+        assert!(json_with(true).ends_with(r#""has_battery":true}"#));
+    }
+
+    #[test]
+    fn a_machine_without_a_battery_announces_nothing() {
+        assert!(!json_with(false).contains("has_battery"));
+    }
+
     #[test]
     fn only_the_selected_interfaces_of_this_machine_are_counted() {
-        let (topology, handles) = probe().expect("the machine can be described");
+        let (topology, handles) = probe(false).expect("the machine can be described");
         assert_eq!(
             topology.counted_interfaces,
             counted_interfaces(handles.networks.keys())
