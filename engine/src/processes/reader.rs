@@ -1,13 +1,13 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use sysinfo::{Process, ProcessRefreshKind, ProcessesToUpdate, System, ThreadKind};
 
 use super::memory::used_bytes;
-use super::ProcessSample;
+use super::names::{clean_name, current_name};
+use super::{ranking, ProcessOrder, ProcessSample};
 use crate::config;
 
 const BYTES_PER_MB: u64 = 1_000_000;
-const UNNAMED: &str = "?";
 
 /// A source of process readings. Reading blocks, so it belongs on the blocking
 /// pool.
@@ -71,6 +71,7 @@ impl ReadProcesses for SystemReader {
             samples.push(to_sample(raw, sighting.reads));
         }
         self.sightings = sightings;
+        update_listed_names(&mut samples, current_name);
         samples
     }
 }
@@ -84,6 +85,25 @@ impl From<&Process> for RawProcess {
             memory: used_bytes(process),
             start_time: process.start_time(),
             run_time: process.run_time(),
+        }
+    }
+}
+
+/// `sysinfo` keeps the name a process had when it was first seen, so a start
+/// script that turns into the real program would keep the script's name. Only
+/// the processes that make it into a list are looked up again.
+fn update_listed_names(
+    samples: &mut [ProcessSample],
+    current_name: impl Fn(u32) -> Option<String>,
+) {
+    let listed: HashSet<u32> = [ProcessOrder::Cpu, ProcessOrder::Ram]
+        .into_iter()
+        .flat_map(|order| ranking::heaviest(samples, order))
+        .map(|sample| sample.pid)
+        .collect();
+    for sample in samples.iter_mut().filter(|s| listed.contains(&s.pid)) {
+        if let Some(name) = current_name(sample.pid) {
+            sample.name = clean_name(&name);
         }
     }
 }
@@ -122,38 +142,10 @@ fn to_sample(raw: RawProcess, reads: u32) -> ProcessSample {
     }
 }
 
-/// Process names are chosen by whoever wrote the program, so characters that
-/// could break or reorder a line of text are dropped and the length is bounded.
-fn clean_name(name: &str) -> String {
-    let cleaned: String = name
-        .chars()
-        .filter(|c| !c.is_control() && !is_layout_character(*c))
-        .take(config::MAX_PROCESS_NAME_CHARS)
-        .collect();
-    let trimmed = cleaned.trim();
-    if trimmed.is_empty() {
-        UNNAMED.to_string()
-    } else {
-        trimmed.to_string()
-    }
-}
-
-/// Line separators, text direction overrides and the byte order mark.
-fn is_layout_character(c: char) -> bool {
-    matches!(
-        c,
-        '\u{061C}'
-            | '\u{200E}'
-            | '\u{200F}'
-            | '\u{2028}'..='\u{202E}'
-            | '\u{2066}'..='\u{2069}'
-            | '\u{FEFF}'
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::processes::tests::sample;
 
     const ENOUGH_READS: u32 = config::PROCESS_READS_BEFORE_CPU;
 
@@ -235,22 +227,20 @@ mod tests {
     }
 
     #[test]
-    fn names_lose_control_and_direction_characters() {
-        assert_eq!(clean_name("a\nb\u{1b}[31m\u{202E}c\u{2028}"), "ab[31mc");
+    fn only_listed_processes_are_renamed() {
+        let mut samples: Vec<ProcessSample> = (1..=100)
+            .map(|pid| sample(pid, Some(1.0), Some(1)))
+            .collect();
+        update_listed_names(&mut samples, |_| Some("renamed\n".to_string()));
+        let renamed = samples.iter().filter(|s| s.name == "renamed").count();
+        assert_eq!(renamed, config::PROCESS_LIST_ROWS);
     }
 
     #[test]
-    fn long_names_are_cut_between_characters() {
-        let name = "ü".repeat(config::MAX_PROCESS_NAME_CHARS + 10);
-        assert_eq!(
-            clean_name(&name).chars().count(),
-            config::MAX_PROCESS_NAME_CHARS
-        );
-    }
-
-    #[test]
-    fn a_name_without_visible_characters_gets_a_placeholder() {
-        assert_eq!(clean_name(" \n\u{200F}"), UNNAMED);
+    fn a_process_whose_name_cannot_be_read_keeps_the_known_one() {
+        let mut samples = [sample(1, Some(1.0), Some(1))];
+        update_listed_names(&mut samples, |_| None);
+        assert_eq!(samples[0].name, "process-1");
     }
 
     #[test]
@@ -261,5 +251,62 @@ mod tests {
             .find(|sample| sample.pid == std::process::id())
             .expect("the running test is a process");
         assert!(own.ram.is_some());
+    }
+
+    #[cfg(unix)]
+    mod with_a_real_process {
+        use std::io::Write;
+        use std::process::{Child, Command, Stdio};
+
+        use super::*;
+
+        fn start(script: &str) -> Child {
+            Command::new("sh")
+                .args(["-c", script])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .spawn()
+                .expect("sh starts")
+        }
+
+        fn stop(mut child: Child) {
+            child.kill().expect("the child is stopped");
+            child.wait().expect("the child is reaped");
+        }
+
+        fn find(samples: &[ProcessSample], child: &Child) -> Option<ProcessSample> {
+            samples.iter().find(|s| s.pid == child.id()).cloned()
+        }
+
+        #[test]
+        fn a_busy_program_shows_its_cpu_and_the_name_it_changed_to() {
+            let mut child = start("read line; exec yes");
+            let mut reader = SystemReader::new();
+            let waiting = find(&reader.read(), &child).expect("the script is listed");
+            let input = child.stdin.as_mut().expect("the input is piped");
+            input.write_all(b"\n").expect("the script reads a line");
+
+            let mut busy = None;
+            for _ in 1..ENOUGH_READS {
+                std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL * 2);
+                busy = find(&reader.read(), &child);
+            }
+            stop(child);
+
+            let busy = busy.expect("the program is listed");
+            assert_ne!(waiting.name, "yes");
+            assert_eq!(busy.name, "yes");
+            assert!(busy.cpu.is_some_and(|cpu| cpu > 0.0));
+        }
+
+        #[test]
+        fn an_ended_process_leaves_the_list() {
+            let child = start("read line");
+            let mut reader = SystemReader::new();
+            let pid = child.id();
+            assert!(find(&reader.read(), &child).is_some());
+            stop(child);
+            assert!(reader.read().iter().all(|sample| sample.pid != pid));
+        }
     }
 }

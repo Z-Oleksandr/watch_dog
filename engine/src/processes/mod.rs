@@ -4,6 +4,7 @@ use serde::Serialize;
 use tokio::sync::{watch, Notify};
 
 mod memory;
+mod names;
 pub mod ranking;
 pub mod reader;
 pub mod sampler;
