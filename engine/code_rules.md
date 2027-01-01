@@ -333,7 +333,7 @@ Units are part of the wire contract and are consistent per field:
 | `disks_space` | GB (10⁹ bytes) |
 | `disks_used_space` | MB (10⁶ bytes) |
 | `init_ram_total`, `ram_total`, `ram_used` | MB (10⁶ bytes) |
-| `network_received`, `network_transmitted` | KB (10³ bytes) since previous tick, without loopback |
+| `network_received`, `network_transmitted` | KB (10³ bytes) since previous tick, over the hardware interfaces (see `net_interfaces.rs`) |
 | `cpu_usage` | percent per logical CPU |
 | `temperatures`, `critical`, `disks_temperatures`, `disks_temp_warning` | °C |
 | `uptime` | seconds |
