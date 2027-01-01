@@ -7,13 +7,18 @@ use log::{debug, info, warn};
 use tokio::net::TcpStream;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::time::{interval, timeout, MissedTickBehavior};
-use tokio_tungstenite::accept_async_with_config;
+use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
+use tokio_tungstenite::tungstenite::http::header::{HeaderValue, CONNECTION, CONTENT_LENGTH};
+use tokio_tungstenite::tungstenite::http::StatusCode;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
+use tokio_tungstenite::tungstenite::Error as WsError;
+use tokio_tungstenite::{accept_hdr_async_with_config, WebSocketStream};
 use tokio_util::sync::CancellationToken;
 
 use crate::config;
 use crate::docker_mon::stream_container::StreamRegistry;
 use crate::sampler::StatsReceiver;
+use crate::ws::origin::OriginPolicy;
 use crate::ws::read;
 use crate::ws::sink::ConnectionSink;
 use crate::ws::AppContext;
@@ -32,17 +37,8 @@ pub async fn handle(raw_stream: TcpStream, addr: SocketAddr, ctx: Arc<AppContext
         }
     };
 
-    let ws_config = WebSocketConfig::default()
-        .read_buffer_size(config::READ_BUFFER_SIZE)
-        .max_message_size(Some(config::MAX_MESSAGE_SIZE))
-        .max_frame_size(Some(config::MAX_MESSAGE_SIZE));
-
-    let ws_stream = match accept_async_with_config(raw_stream, Some(ws_config)).await {
-        Ok(ws_stream) => ws_stream,
-        Err(e) => {
-            warn!("WebSocket handshake with {} failed: {}", addr, e);
-            return;
-        }
+    let Some(ws_stream) = handshake(raw_stream, addr, &ctx.origins).await else {
+        return;
     };
 
     info!("New socket connection: {}", addr);
@@ -82,6 +78,46 @@ pub async fn handle(raw_stream: TcpStream, addr: SocketAddr, ctx: Arc<AppContext
     sink.close("engine closing connection").await;
     drop(permit);
     info!("Connection with {} closed", addr);
+}
+
+/// Completes the WebSocket handshake. Yields `None`, after logging why, when it
+/// fails or the request comes from a web page the policy refuses.
+async fn handshake(
+    raw_stream: TcpStream,
+    addr: SocketAddr,
+    origins: &OriginPolicy,
+) -> Option<WebSocketStream<TcpStream>> {
+    let ws_config = WebSocketConfig::default()
+        .read_buffer_size(config::READ_BUFFER_SIZE)
+        .max_message_size(Some(config::MAX_MESSAGE_SIZE))
+        .max_frame_size(Some(config::MAX_MESSAGE_SIZE));
+
+    let check_origin = |request: &Request, response: Response| {
+        if origins.admits(request.headers()) {
+            return Ok(response);
+        }
+        origins.log_refusal(request.headers(), addr);
+        Err(forbidden())
+    };
+
+    match accept_hdr_async_with_config(raw_stream, check_origin, Some(ws_config)).await {
+        Ok(ws_stream) => Some(ws_stream),
+        Err(WsError::Http(_)) => None,
+        Err(e) => {
+            warn!("WebSocket handshake with {} failed: {}", addr, e);
+            None
+        }
+    }
+}
+
+/// An empty `403 Forbidden` that announces the end of the connection.
+fn forbidden() -> ErrorResponse {
+    let mut response = ErrorResponse::new(None);
+    *response.status_mut() = StatusCode::FORBIDDEN;
+    let headers = response.headers_mut();
+    headers.insert(CONTENT_LENGTH, HeaderValue::from_static("0"));
+    headers.insert(CONNECTION, HeaderValue::from_static("close"));
+    response
 }
 
 async fn serve(
@@ -210,9 +246,11 @@ mod tests {
     use sysinfo::Components;
     use tokio::net::TcpListener;
     use tokio::sync::{broadcast, Semaphore};
+    use tokio_tungstenite::client_async;
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    use tokio_tungstenite::tungstenite::http::header::ORIGIN;
     use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
     use tokio_tungstenite::tungstenite::Message;
-    use tokio_tungstenite::{client_async, WebSocketStream};
     use tokio_util::task::TaskTracker;
 
     use super::*;
@@ -229,6 +267,8 @@ mod tests {
     /// Upper bound on any single wait, so a broken engine fails the test
     /// instead of hanging it.
     const PATIENCE: Duration = Duration::from_secs(10);
+
+    const LISTED_ORIGIN: &str = "https://panel.example";
 
     async fn within_patience<T>(step: &str, future: impl Future<Output = T>) -> T {
         match timeout(PATIENCE, future).await {
@@ -264,6 +304,7 @@ mod tests {
                 tracker: TaskTracker::new(),
                 shutdown: shutdown.clone(),
                 connection_slots: Arc::new(Semaphore::new(config::MAX_CONNECTIONS)),
+                origins: OriginPolicy::new(LISTED_ORIGIN),
             });
 
             let listener = TcpListener::bind("127.0.0.1:0")
@@ -286,6 +327,21 @@ mod tests {
             let handshake = client_async(format!("ws://{}", self.addr), stream);
             let (client, _) = within_patience("the handshake", handshake).await.ok()?;
             Some(client)
+        }
+
+        /// Connects the way a browser does for a page of the given origin.
+        async fn connect_from_page(&self, origin: &str) -> Result<Client, WsError> {
+            let mut request = format!("ws://{}", self.addr)
+                .into_client_request()
+                .expect("the address is a valid WebSocket URL");
+            let origin = HeaderValue::from_str(origin).expect("the origin is a valid header");
+            request.headers_mut().insert(ORIGIN, origin);
+            let stream = TcpStream::connect(self.addr)
+                .await
+                .expect("the engine is listening");
+            let (client, _) =
+                within_patience("the handshake", client_async(request, stream)).await?;
+            Ok(client)
         }
 
         /// Connects and consumes the two static payloads, after which the
@@ -368,6 +424,40 @@ mod tests {
             clients.push(engine.connect().await);
         }
         assert!(engine.try_connect().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn the_own_page_and_listed_origins_are_served() {
+        let engine = TestEngine::start().await;
+        for origin in [format!("http://{}", engine.addr), LISTED_ORIGIN.to_string()] {
+            let mut client = engine
+                .connect_from_page(&origin)
+                .await
+                .expect("the engine accepts the page");
+            assert_eq!(next_data_type(&mut client).await, 0, "{origin}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_foreign_page_is_refused_with_403() {
+        let engine = TestEngine::start().await;
+        let refusal = engine.connect_from_page("http://evil.example").await;
+        let Err(WsError::Http(response)) = refusal else {
+            panic!("expected an HTTP refusal, got {:?}", refusal);
+        };
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert_eq!(response.headers()[CONTENT_LENGTH], "0");
+        assert_eq!(response.headers()[CONNECTION], "close");
+    }
+
+    #[tokio::test]
+    async fn refused_pages_do_not_use_up_connection_slots() {
+        let engine = TestEngine::start().await;
+        for _ in 0..=config::MAX_CONNECTIONS {
+            let refusal = engine.connect_from_page("http://evil.example").await;
+            assert!(matches!(refusal, Err(WsError::Http(_))));
+        }
+        engine.connect().await;
     }
 
     #[tokio::test]
