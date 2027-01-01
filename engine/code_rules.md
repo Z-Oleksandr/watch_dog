@@ -101,7 +101,7 @@ src/
 ├── disk_temps/          ← Drive temperatures and per-drive thresholds: Linux hwmon via sysfs discovery, macOS internal SSD sensor
 ├── helpers.rs           ← Small pure helpers (disk filtering)
 ├── ws/
-│   ├── mod.rs           ← AppContext, IncomingMessage
+│   ├── mod.rs           ← AppContext, IncomingMessage, ClientStreams
 │   ├── connection.rs    ← Per-connection lifecycle: admission, handshake, static payloads, stream, keepalive
 │   ├── origin.rs        ← Which web pages may connect: the `Origin` check and its throttled log line
 │   ├── read.rs          ← Inbound message loop and request dispatch
@@ -216,6 +216,8 @@ Every outbound message carries a numeric `data_type`:
 
 Inbound messages are `{ "type": "<name>", "message": <u64> }` with types `start_log`, `get_log_list`, `get_log_data`, `get_containers`, `start_container_output`, `stop_container_output`, `start_process_list` (`0` by CPU, `1` by RAM; a second one changes the order), `stop_process_list`.
 
+The first process list arrives about 1.3 s after `start_process_list`, or at once if another client is already being served. A failed read is retried after `PROCESS_INTERVAL` with the warm-up reads before it, so a first list can take about 5.5 s. A client should wait longer than that before it concludes that the engine does not know the request.
+
 The front panel numbers its container channels from `1000` upwards. Older ones used the container index written twice (`0`, `11`, `22`, `1010`). Neither gives a channel from `1` to `9`, so these values stay free for other messages.
 
 **Rules:**
@@ -262,7 +264,7 @@ let sampled = tokio::task::spawn_blocking(move || {
 1. **Every task is spawned through the shared `TaskTracker`** (`ctx.tracker.spawn`). Bare `tokio::spawn` is forbidden — untracked tasks escape graceful shutdown.
 2. **Every long-running task observes a `CancellationToken`** in a `tokio::select!` alongside its main await: the global `shutdown` token or a per-connection `child_token()`.
 3. **Every task has a defined end**: peer closed, cancellation, send failure, or its natural completion. No task may loop forever waiting on something that can never happen.
-4. **Cleanup is explicit and idempotent**: a closing connection cancels its token, stops all container streams (`StreamRegistry::stop_all`), sends a close frame, and releases its connection permit. Running cleanup twice must be harmless.
+4. **Cleanup is explicit and idempotent**: a closing connection cancels its token, stops all container streams and the process list (`ClientStreams::stop_all`), sends a close frame, and releases its connection permit. Running cleanup twice must be harmless.
 5. **Tasks do not panic** (see [Error Handling](#4-error-handling)). A task that finds shared state corrupted logs at `error` and cancels shutdown rather than continuing on bad data (as the sampler does).
 
 ### Graceful Shutdown
@@ -318,7 +320,7 @@ The engine is a guest on the machine it measures.
 
 1. **Sample once, serialize once, broadcast `Arc`s.** Cost must be O(1) in the number of connected clients for sampling and serialization; per-client work is limited to sending an already-built frame.
 2. **Zero cost when idle.** The sampler skips all work while `receiver_count() == 0`. New periodic work must follow the same rule or justify why it can't.
-3. **Refresh only what is reported.** Never call `System::refresh_all()`. Use targeted refreshes (`refresh_cpu_usage`, `refresh_memory`, `disks.refresh`, `networks.refresh`). Refreshing processes walks every process on the host (about 25 ms of CPU time for 1100 of them), so only `processes::reader` does it, only while a client shows the process list, and only for CPU and memory.
+3. **Refresh only what is reported.** Never call `System::refresh_all()`. Use targeted refreshes (`refresh_cpu_usage`, `refresh_memory`, `disks.refresh`, `networks.refresh`). Refreshing processes walks every process on the host (about 1 % of one core for 1100 processes on macOS at the 3 s interval) and, on Linux, every thread (about 2 % for 5000 of them), so only `processes::reader` does it, only while a client shows the process list, and only for CPU and memory.
 4. **Expensive readings run on a slower cadence** (temperatures every `TEMP_INTERVAL`, drive temperatures every `DISK_TEMP_INTERVAL`, the battery every `BATTERY_INTERVAL`) and cached values are reused in between. Cadences restart after an idle period so a new client never sees readings cached before it.
 5. **Probe static data once at startup** (`Topology`, `SystemInfoTemplate`, Docker version); refresh only the parts that change (uptime).
 6. **No O(n²) growth over time.** Long-running jobs must not re-read, re-parse or re-sort accumulated data on every iteration.
@@ -358,7 +360,7 @@ Units are part of the wire contract and are consistent per field:
 2. Never mix decimal and binary units within the payload.
 3. Hardware values are untrusted too: subtract with `saturating_sub`, filter non-finite floats (`NaN` serializes to `null` and breaks charts), and reject implausible readings (see `is_plausible_temperature`).
 4. Filter virtual and system filesystems (`tmpfs`, `overlay`, `devtmpfs`, `/boot`, snap mounts) and count a device mounted multiple times once.
-5. A value the engine has no right to read is sent as `null`, never as 0. On macOS that is the case for the CPU, memory and run time of other users' processes.
+5. A value the engine has no right to read is sent as `null`, never as 0. On macOS that is the case for the CPU, memory and run time of other users' processes. Exception: on Linux a process that has used no CPU time at all until now shows 0 once more in the first list after it gets busy, which `sysinfo` does not let us detect.
 6. Missing hardware (no sensors, no disks) produces empty arrays and a `warn`, never an error or a panic.
 
 ---
@@ -466,7 +468,7 @@ The engine uses the `log` facade with the minimal logger in `logging.rs`: timest
 
 ### Threat Model
 
-The engine exposes host telemetry to anyone who can reach its port. Accepted: read access to CPU/RAM/disk/network/temperature data, host name, OS/kernel versions, process names with their PID, CPU, memory and run time, and Docker container names and logs for clients on the trusted LAN. Command lines, arguments, paths, environments and user names of processes are never requested, kept or sent. **Not accepted**: any client gaining the ability to change the host, read arbitrary files, exhaust its resources, or reach it from outside the LAN by default.
+The engine exposes host telemetry to anyone who can reach its port. Accepted: read access to CPU/RAM/disk/network/temperature data, host name, OS/kernel versions, process names with their PID, CPU, memory and run time, and Docker container names and logs for clients on the trusted LAN. Command lines, arguments, paths, environments and user names of processes are never sent, logged or kept by the engine's own code. On macOS `sysinfo` itself reads arguments and environments to find a process's name and drops them, and the engine reads the program's path for its file name only. **Not accepted**: any client gaining the ability to change the host, read arbitrary files, exhaust its resources, or reach it from outside the LAN by default.
 
 ### Rules
 
