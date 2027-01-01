@@ -152,6 +152,44 @@ describe("Display", () => {
         expect(rows(display).join("")).toBe("new");
     });
 
+    describe("a choice edited while its prompt is still typed", () => {
+        const PROMPT = "Hours?";
+        const filled = (display) => rows(display).filter((text) => text !== "");
+        const finishTyping = () => vi.advanceTimersByTime(12 * 100);
+
+        function promptFor(choice) {
+            const display = make({ reducedMotion: false });
+            display.writeLine(PROMPT);
+            display.pendingChoice(choice);
+            vi.advanceTimersByTime(12);
+            return display;
+        }
+
+        it("accepts_an_early_confirmation", () => {
+            const display = promptFor("Hours: 1");
+            display.pendingChoice("Hours set: 1", true);
+            display.writeLine("Sent");
+            finishTyping();
+            expect(filled(display)).toEqual([PROMPT, "Hours set: 1", "Sent"]);
+            expect(display.isPending).toBe(false);
+        });
+
+        it("accepts_an_early_change", () => {
+            const display = promptFor("Hours: 1");
+            display.pendingChoice("Hours: 2");
+            finishTyping();
+            expect(filled(display)).toEqual([PROMPT, "Hours: 2"]);
+            display.pendingChoice("Hours set: 2", true);
+            display.writeLine("Sent");
+            finishTyping();
+            expect(filled(display)).toEqual([PROMPT, "Hours set: 2", "Sent"]);
+        });
+
+        it("counts_as_pending_so_that_it_can_be_cancelled", () => {
+            expect(promptFor("Hours: 1").isPending).toBe(true);
+        });
+    });
+
     describe("row count", () => {
         const ROW_PX = 14 * 1.65;
         const SLACK_PX = 1;

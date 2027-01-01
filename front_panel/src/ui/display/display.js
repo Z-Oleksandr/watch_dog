@@ -74,8 +74,9 @@ export class Display {
         return `${this.#fontPx}px`;
     }
 
+    /** Whether a choice is being edited, or waits for the lines before it to be typed. */
     get isPending() {
-        return this.#isPending;
+        return this.#isPending || this.#queuedChoice() !== undefined;
     }
 
     get queueLength() {
@@ -96,7 +97,8 @@ export class Display {
     /**
      * Shows or updates an editable row, returning to the newest lines if the
      * operator had scrolled up. `final` commits the row to the backlog so the
-     * next write lands below it.
+     * next write lands below it. A choice that still waits behind other lines
+     * is updated where it waits.
      */
     pendingChoice(text, final = false) {
         const line = String(text);
@@ -105,7 +107,13 @@ export class Display {
             return;
         }
         if (!this.#isPending) {
-            this.#enqueue({ text: line, write: final ? WRITE.AT_ONCE : WRITE.CHOICE });
+            const op = { text: line, write: final ? WRITE.AT_ONCE : WRITE.CHOICE };
+            const queued = this.#queuedChoice();
+            if (queued) {
+                Object.assign(queued, op);
+            } else {
+                this.#enqueue(op);
+            }
             return;
         }
         this.#buffer.backToTail();
@@ -191,6 +199,10 @@ export class Display {
             this.#shown.push("");
         }
         this.#root.appendChild(fragment);
+    }
+
+    #queuedChoice() {
+        return this.#queue.find(({ write }) => write === WRITE.CHOICE);
     }
 
     #enqueue(op) {
