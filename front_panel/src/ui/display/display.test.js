@@ -191,7 +191,7 @@ describe("Display", () => {
     });
 
     describe("row count", () => {
-        const ROW_PX = 14 * 1.65;
+        const ROW_PX = 12 * 1.65;
         const SLACK_PX = 1;
         const heightOf = (count) => count * ROW_PX + SLACK_PX;
         const filled = (display) => rows(display).filter((t) => t !== "");
@@ -212,6 +212,18 @@ describe("Display", () => {
             root.style.padding = `${ROW_PX}px 0`;
             Object.defineProperty(root, "clientHeight", { value: heightOf(6) });
             expect(make().rowCount).toBe(4);
+        });
+
+        it.each([
+            [false, "12px", 19.8],
+            [true, "9px", 14.85],
+        ])("sets_the_row_height_it_counts_with_on_mobile_%s", (isMobile, fontSize, rowPx) => {
+            const display = make({ isMobile });
+            display.resize(rowPx * 5 + SLACK_PX);
+            const { style } = root.querySelector("p");
+            expect(display.rowCount).toBe(5);
+            expect(style.fontSize).toBe(fontSize);
+            expect(parseFloat(style.lineHeight)).toBeCloseTo(rowPx);
         });
 
         it("follows_the_observed_height", () => {

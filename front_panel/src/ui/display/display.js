@@ -4,9 +4,9 @@ import { LineBuffer } from "./buffer.js";
 const MAX_LINE_CHARS = 80;
 const SPLIT_AT = 50;
 const CHAR_INTERVAL_MS = 12;
-/** Row height in font sizes; `.display2Row` sets the same line height. */
+/** Row height in font sizes. */
 const LINE_HEIGHT_FACTOR = 1.65;
-const FONT_PX_DESKTOP = 14;
+const FONT_PX_DESKTOP = 12;
 const FONT_PX_MOBILE = 9;
 const FALLBACK_ROWS = 8;
 const MAX_QUEUE = 100;
@@ -72,6 +72,10 @@ export class Display {
 
     get fontSize() {
         return `${this.#fontPx}px`;
+    }
+
+    get #rowPx() {
+        return LINE_HEIGHT_FACTOR * this.#fontPx;
     }
 
     /** Whether a choice is being edited, or waits for the lines before it to be typed. */
@@ -181,7 +185,7 @@ export class Display {
         if (!(height > 0)) {
             return null;
         }
-        return Math.max(1, Math.floor(height / (LINE_HEIGHT_FACTOR * this.#fontPx)));
+        return Math.max(1, Math.floor(height / this.#rowPx));
     }
 
     #setRowCount(count) {
@@ -194,6 +198,7 @@ export class Display {
             const row = document.createElement("p");
             row.className = "display2Row";
             row.style.fontSize = this.fontSize;
+            row.style.lineHeight = `${this.#rowPx}px`;
             fragment.appendChild(row);
             this.#rows.push(row);
             this.#shown.push("");
