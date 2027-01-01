@@ -1,25 +1,9 @@
-import { log } from "../../util/logger.js";
+import { readFlag, writeFlag } from "../../util/storage.js";
 import { DecoGauge } from "./deco_gauge.js";
 
 const STORAGE_PREFIX = "wd_cluster_";
 /** Matches the `.cluster-members` grid transition in deco.css. */
 const EXPAND_TRANSITION_MS = 350;
-
-function readExpanded(id) {
-    try {
-        return localStorage.getItem(STORAGE_PREFIX + id);
-    } catch {
-        return null;
-    }
-}
-
-function writeExpanded(id, expanded) {
-    try {
-        localStorage.setItem(STORAGE_PREFIX + id, expanded ? "1" : "0");
-    } catch (err) {
-        log.debug("cluster", "could not persist expanded state", { id, err });
-    }
-}
 
 /**
  * A summary gauge plus an expandable grid of member gauges (one per CPU
@@ -70,8 +54,7 @@ export class GaugeCluster {
             return new DecoGauge(slot, opts);
         });
 
-        const stored = readExpanded(this.id);
-        const expanded = stored === null ? !collapsed : stored === "1";
+        const expanded = readFlag(STORAGE_PREFIX + this.id) ?? !collapsed;
         this.#setExpanded(expanded, true);
 
         const { signal } = this.#abort;
@@ -120,7 +103,7 @@ export class GaugeCluster {
             this.header.setAttribute("aria-expanded", String(expanded));
         }
         if (!skipStore) {
-            writeExpanded(this.id, expanded);
+            writeFlag(STORAGE_PREFIX + this.id, expanded);
         }
         if (expanded && this.memberGauges.length > 1) {
             clearTimeout(this.#expandTimer);

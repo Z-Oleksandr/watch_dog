@@ -524,6 +524,11 @@ body {
         aspect-ratio: 1;
     }
 
+    /* Four dials stand two by two. */
+    .vitals-row:has(> .battery-slot:not([hidden])) .deco-gauge {
+        flex-basis: 40%;
+    }
+
     .display_2 {
         flex: none;
         height: 20vh;

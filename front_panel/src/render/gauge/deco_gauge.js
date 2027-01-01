@@ -7,6 +7,7 @@ import { Needle } from "./needle.js";
 
 const RESIZE_DEBOUNCE_MS = 100;
 const MAX_DPR = 2;
+const NO_READING = "--";
 
 const registry = new Map();
 const resizeObserver =
@@ -54,6 +55,7 @@ export class DecoGauge {
     #reducedMotion;
     #auxReading = null;
     #forcedAlert = false;
+    #hasReading = true;
 
     constructor(container, opts = {}) {
         this.opts = { ...DEFAULT_OPTS, ...opts };
@@ -94,15 +96,18 @@ export class DecoGauge {
 
     /**
      * Moves the needle to `value`, at most to the end of the dial; the readout
-     * shows the value itself.
-     * @param {number} value
+     * shows the value itself. With null the needle rests at the start of the
+     * dial and the readout says that there is no reading.
+     * @param {number | null} value
      */
     set(value) {
+        this.#hasReading = value !== null;
+        const target = this.#hasReading ? value : this.opts.min;
         if (this.#reducedMotion) {
-            this.#needle.jumpTo(value);
+            this.#needle.jumpTo(target);
             this.#render();
         } else {
-            this.#needle.moveTo(value);
+            this.#needle.moveTo(target);
             animate(this);
         }
         this.#announce();
@@ -183,6 +188,17 @@ export class DecoGauge {
         }
     }
 
+    /** Changes what follows the value in the readout. Redraws only on a change. */
+    setUnit(unit) {
+        if (this.opts.unit === unit) {
+            return;
+        }
+        this.opts.unit = unit;
+        if (!this.#needle.isMoving) {
+            this.#render();
+        }
+    }
+
     setLabel(label) {
         this.opts.label = label;
         this.#container.setAttribute("aria-label", label);
@@ -237,6 +253,10 @@ export class DecoGauge {
         const value = this.#needle.target;
         const onDial = this.#needle.clamp(value);
         this.#container.removeAttribute("aria-valuetext");
+        if (!this.#hasReading) {
+            this.#container.removeAttribute("aria-valuenow");
+            return;
+        }
         this.#container.setAttribute("aria-valuenow", String(this.opts.format(onDial)));
         if (onDial !== value) {
             this.#container.setAttribute("aria-valuetext", this.#wording(value));
@@ -249,6 +269,9 @@ export class DecoGauge {
     }
 
     #readout() {
+        if (!this.#hasReading) {
+            return NO_READING;
+        }
         return this.#wording(this.#needle.value);
     }
 

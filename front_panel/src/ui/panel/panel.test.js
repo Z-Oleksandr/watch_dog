@@ -34,25 +34,29 @@ const ROOT_IDS = Object.freeze({
     ram: "ram-gauge",
     netDown: "net-down-gauge",
     netUp: "net-up-gauge",
+    battery: "battery-gauge",
 });
 
 describe("Panel", () => {
     let panel;
+    let roots;
 
     beforeEach(() => {
         localStorage.clear();
         fakeCanvas();
         document.body.innerHTML = "";
-        const roots = {};
+        roots = {};
         for (const [name, id] of Object.entries(ROOT_IDS)) {
             roots[name] = document.createElement("div");
             roots[name].id = id;
             document.body.append(roots[name]);
         }
+        roots.battery.hidden = true;
         panel = new Panel(roots);
     });
 
     const announced = (id) => document.getElementById(id).getAttribute("aria-valuenow");
+    const batterySlot = () => document.getElementById("battery-gauge");
 
     afterEach(() => panel.destroy());
 
@@ -77,6 +81,43 @@ describe("Panel", () => {
         panel.setNetTesting(true);
         panel.applyStats(STATS);
         expect([announced("net-down-gauge"), announced("net-up-gauge")]).toEqual(["950", "950"]);
+    });
+
+    it("shows_no_battery_unless_the_engine_reports_one", () => {
+        panel.applyTopology(TOPOLOGY);
+        expect(batterySlot().hidden).toBe(true);
+    });
+
+    it("shows_the_battery_when_a_restarted_engine_reports_one", () => {
+        panel.applyTopology(TOPOLOGY);
+        panel.applyTopology({ ...TOPOLOGY, has_battery: true });
+        expect(batterySlot().hidden).toBe(false);
+    });
+
+    it("removes_the_battery_when_a_restarted_engine_reports_none", () => {
+        panel.applyTopology({ ...TOPOLOGY, has_battery: true });
+        panel.applyTopology(TOPOLOGY);
+        expect(batterySlot().hidden).toBe(true);
+        expect(batterySlot().childElementCount).toBe(0);
+    });
+
+    it("remembers_the_battery_for_the_next_visit", () => {
+        panel.applyTopology({ ...TOPOLOGY, has_battery: true });
+        panel.destroy();
+        batterySlot().hidden = true;
+        panel = new Panel(roots);
+        expect(batterySlot().hidden).toBe(false);
+    });
+
+    it("shows_the_charge_and_drops_it_when_the_connection_is_lost", () => {
+        panel.applyTopology({ ...TOPOLOGY, has_battery: true });
+        panel.applyStats({
+            ...STATS,
+            battery: { percent: 64.4, external_power: false, charging: false },
+        });
+        const shown = announced("battery-gauge");
+        panel.zero();
+        expect([shown, announced("battery-gauge")]).toEqual(["64", null]);
     });
 
     it("divides_the_traffic_by_the_time_it_was_counted_over", () => {

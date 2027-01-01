@@ -77,6 +77,7 @@ async function main() {
         ram: requireElement("#ram-gauge"),
         netDown: requireElement("#net-down-gauge"),
         netUp: requireElement("#net-up-gauge"),
+        battery: requireElement("#battery-gauge"),
     });
 
     const controlsRoot = requireElement(".control2");

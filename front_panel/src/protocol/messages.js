@@ -72,6 +72,7 @@ export function encodeRequest(type, message) {
 const isNumber = (v) => typeof v === "number" && Number.isFinite(v);
 const isPositive = (v) => isNumber(v) && v > 0;
 const isString = (v) => typeof v === "string";
+const isBoolean = (v) => typeof v === "boolean";
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 const isNumberArray = (v) => Array.isArray(v) && v.every(isNumber);
 const isNullableNumberArray = (v) => Array.isArray(v) && v.every((n) => n === null || isNumber(n));
@@ -92,6 +93,17 @@ function isPerDisk(values, disks) {
     return isNullableNumberArray(values) && values.length === disks.length;
 }
 
+function isBattery(v) {
+    return (
+        isObject(v) &&
+        isNumber(v.percent) &&
+        v.percent >= 0 &&
+        v.percent <= 100 &&
+        isBoolean(v.external_power) &&
+        isBoolean(v.charging)
+    );
+}
+
 function validateTopology(f) {
     if (!Number.isInteger(f.num_cpus) || f.num_cpus < 1) return invalid("num_cpus");
     if (!isNumberArray(f.disks_space)) return invalid("disks_space");
@@ -110,6 +122,7 @@ function validateTopology(f) {
     if (f.disks_temp_warning !== undefined && !isPerDisk(f.disks_temp_warning, f.disks_space)) {
         return invalid("disks_temp_warning");
     }
+    if (f.has_battery !== undefined && !isBoolean(f.has_battery)) return invalid("has_battery");
     return valid(f);
 }
 
@@ -130,6 +143,9 @@ function validateStats(f) {
         !isPerDisk(f.disks_temperatures, f.disks_used_space)
     ) {
         return invalid("disks_temperatures");
+    }
+    if (f.battery !== undefined && f.battery !== null && !isBattery(f.battery)) {
+        return invalid("battery");
     }
     return valid(f);
 }

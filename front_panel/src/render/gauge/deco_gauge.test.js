@@ -56,6 +56,23 @@ describe("DecoGauge", () => {
         expect(root.getAttribute("aria-valuenow")).toBe("0.2");
     });
 
+    it("rests_the_needle_and_announces_nothing_without_a_reading", () => {
+        make({ max: 100 }).set(60);
+        stepTo(ANIM_MS);
+        gauge.set(null);
+        stepTo(ANIM_MS);
+        expect(gauge.value).toBe(0);
+        expect(root.hasAttribute("aria-valuenow")).toBe(false);
+        expect(canvas.texts.at(-1)).toBe("--");
+    });
+
+    it("shows_a_changed_unit_at_once", () => {
+        make({ max: 100, unit: "%" }).set(60);
+        stepTo(ANIM_MS);
+        gauge.setUnit("% +");
+        expect(canvas.texts.at(-1)).toBe("60 % +");
+    });
+
     it("shows_a_value_beyond_its_end_while_the_needle_stays_on_the_dial", () => {
         make({ max: 100, unit: "%" }).set(104);
         stepTo(ANIM_MS);

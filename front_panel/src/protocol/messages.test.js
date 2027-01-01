@@ -60,6 +60,40 @@ describe("parseFrame", () => {
     });
 });
 
+const battery = { percent: 80, external_power: true, charging: false };
+
+describe("battery fields", () => {
+    it.each([undefined, null, battery, { ...battery, percent: 0 }, { ...battery, percent: 100 }])(
+        "accepts_the_reading_%j",
+        (reading) => {
+            expect(validateFrame({ ...stats, battery: reading }).ok).toBe(true);
+        }
+    );
+
+    it.each([
+        80,
+        {},
+        { ...battery, percent: 101 },
+        { ...battery, percent: -1 },
+        { ...battery, percent: null },
+        { ...battery, external_power: 1 },
+        { ...battery, charging: undefined },
+    ])("rejects_the_reading_%j", (reading) => {
+        expect(validateFrame({ ...stats, battery: reading })).toMatchObject({ reason: "battery" });
+    });
+
+    it("accepts_a_topology_with_and_without_a_battery", () => {
+        expect(validateFrame({ ...topology, has_battery: true }).ok).toBe(true);
+        expect(validateFrame({ ...topology, has_battery: false }).ok).toBe(true);
+    });
+
+    it("rejects_a_battery_flag_that_is_not_a_boolean", () => {
+        expect(validateFrame({ ...topology, has_battery: 1 })).toMatchObject({
+            reason: "has_battery",
+        });
+    });
+});
+
 describe("validateFrame", () => {
     it("accepts_a_well_formed_topology", () => {
         expect(validateFrame(topology).ok).toBe(true);
