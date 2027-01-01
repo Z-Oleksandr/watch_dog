@@ -36,14 +36,12 @@ export class Button {
         if (typeof action !== "function") {
             throw new TypeError(`button ${this.number}: action must be a function`);
         }
-        this.#action = action;
-        this.label.setText(text);
+        this.#become(action, text);
     }
 
     resetToDefault() {
         if (this.#defaultAction) {
-            this.#action = this.#defaultAction;
-            this.label.setText(this.#defaultLabel);
+            this.#become(this.#defaultAction, this.#defaultLabel);
         }
     }
 
@@ -69,5 +67,12 @@ export class Button {
 
     destroy() {
         clearTimeout(this.#timer);
+    }
+
+    /** Drops a press that still waits, as it was meant for the old function. */
+    #become(action, text) {
+        clearTimeout(this.#timer);
+        this.#action = action;
+        this.label.setText(text);
     }
 }
