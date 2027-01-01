@@ -10,6 +10,7 @@ use sysinfo::{
 
 use crate::disk_temps::{self, DiskTempRegistry, MonitoredDisk};
 use crate::helpers::{clean_disk_name, is_monitored_disk};
+use crate::net_interfaces::counted_interfaces;
 use crate::temperatures::{init_temp_sensors, TempSensor, TempSensorRegistry};
 
 /// Static description of the machine, sent to every client as the first
@@ -36,6 +37,9 @@ pub struct Topology {
     /// Names of the disks reported in `disks_space`, used to filter the
     /// per-tick disk list down to the same set.
     pub disk_names: HashSet<String>,
+    /// Interfaces that make up the network totals. `networks` keeps the list it
+    /// was created with, so the choice holds for the life of the process.
+    pub counted_interfaces: HashSet<String>,
     pub temp_registry: TempSensorRegistry,
     pub disk_temp_registry: DiskTempRegistry,
     /// `data_type` 0 payload, serialized once and shared by every connection.
@@ -128,6 +132,7 @@ pub fn probe() -> Result<(Topology, HardwareHandles), TopologyError> {
 
     let topology = Topology {
         disk_names,
+        counted_interfaces: counted_interfaces(networks.keys()),
         temp_registry,
         disk_temp_registry,
         system_data_json: Arc::from(system_data_json.as_str()),
@@ -141,4 +146,18 @@ pub fn probe() -> Result<(Topology, HardwareHandles), TopologyError> {
     };
 
     Ok((topology, handles))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_selected_interfaces_of_this_machine_are_counted() {
+        let (topology, handles) = probe().expect("the machine can be described");
+        assert_eq!(
+            topology.counted_interfaces,
+            counted_interfaces(handles.networks.keys())
+        );
+    }
 }

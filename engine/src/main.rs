@@ -14,6 +14,7 @@ mod docker_mon;
 mod helpers;
 mod logfiles;
 mod logging;
+mod net_interfaces;
 mod sampler;
 mod system_info;
 mod system_stats;

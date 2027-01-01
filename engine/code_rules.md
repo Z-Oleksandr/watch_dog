@@ -94,6 +94,7 @@ src/
 ├── system_stats.rs      ← Per-tick collection (blocking; called only from spawn_blocking)
 ├── system_info.rs       ← Static host description, probed once
 ├── temperatures.rs      ← Sensor discovery, filtering and reading
+├── net_interfaces.rs    ← Which interfaces the network totals are made of
 ├── disk_temps/          ← Drive temperatures and per-drive thresholds: Linux hwmon via sysfs discovery, macOS internal SSD sensor
 ├── helpers.rs           ← Small pure helpers (disk filtering)
 ├── ws/
@@ -332,7 +333,7 @@ Units are part of the wire contract and are consistent per field:
 | `disks_space` | GB (10⁹ bytes) |
 | `disks_used_space` | MB (10⁶ bytes) |
 | `init_ram_total`, `ram_total`, `ram_used` | MB (10⁶ bytes) |
-| `network_received`, `network_transmitted` | KB (10³ bytes) since previous tick |
+| `network_received`, `network_transmitted` | KB (10³ bytes) since previous tick, without loopback |
 | `cpu_usage` | percent per logical CPU |
 | `temperatures`, `critical`, `disks_temperatures`, `disks_temp_warning` | °C |
 | `uptime` | seconds |

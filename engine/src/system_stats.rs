@@ -22,6 +22,7 @@ pub struct SystemStats {
     ram_total: u64,
     pub ram_used: u64,
     disks_used_space: Vec<u64>,
+    /// KB since the previous tick, over `Topology::counted_interfaces`.
     pub network_received: u64,
     pub network_transmitted: u64,
     uptime: u64,
@@ -80,13 +81,13 @@ pub fn collect(
     }
 
     handles.networks.refresh();
-    let mut network_received = 0;
-    let mut network_transmitted = 0;
-
-    for data in handles.networks.values() {
-        network_received += data.received() / 1000;
-        network_transmitted += data.transmitted() / 1000;
-    }
+    let (network_received, network_transmitted) = total_traffic(
+        handles
+            .networks
+            .iter()
+            .map(|(name, data)| (name.as_str(), data.received(), data.transmitted())),
+        &topology.counted_interfaces,
+    );
 
     let uptime = System::uptime();
 
@@ -101,5 +102,36 @@ pub fn collect(
         uptime,
         temperatures,
         disks_temperatures,
+    }
+}
+
+/// Adds up the traffic of the `counted` interfaces.
+///
+/// Takes name, received and transmitted bytes of every interface; returns
+/// received and transmitted KB.
+fn total_traffic<'a>(
+    interfaces: impl Iterator<Item = (&'a str, u64, u64)>,
+    counted: &HashSet<String>,
+) -> (u64, u64) {
+    interfaces
+        .filter(|(name, _, _)| counted.contains(*name))
+        .fold((0, 0), |(received, transmitted), (_, down, up)| {
+            (received + down / 1000, transmitted + up / 1000)
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_counted_interfaces_add_to_the_traffic() {
+        let interfaces = [
+            ("lo", 900_000, 900_000),
+            ("eth0", 5_000, 2_000),
+            ("eth1", 1_000, 3_000),
+        ];
+        let counted = HashSet::from(["eth0".to_string(), "eth1".to_string()]);
+        assert_eq!(total_traffic(interfaces.into_iter(), &counted), (6, 5));
     }
 }
