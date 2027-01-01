@@ -118,6 +118,78 @@ export const SEEDED_RECORDINGS = Object.freeze([
     Object.freeze({ daysAgo: 1, hours: 1 }),
 ]);
 
+/** Matches the engine's `PROCESS_INTERVAL`. */
+export const PROCESS_LIST_INTERVAL_MS = 3000;
+
+/** The warm-up reads before the engine's first list. */
+export const FIRST_PROCESS_LIST_DELAY_MS = 1300;
+
+/** Matches the engine's `PROCESS_LIST_ROWS`. */
+export const PROCESS_LIST_ROWS = 40;
+
+/** Processes beyond the simulated ones, which would never make it into a list. */
+export const IDLE_PROCESSES = 214;
+
+export const PROCESS_DRIFT = Object.freeze({
+    cpuJitter: 0.15,
+    ramJitter: 0.01,
+    burstChance: 0.005,
+    burstCpu: Object.freeze({ min: 40, max: 180 }),
+});
+
+/**
+ * Invented processes as `[name, CPU % of one core, RAM in MB]`. Kernel threads
+ * have no memory of their own, which the engine reports as unknown.
+ */
+export const PROCESSES = Object.freeze([
+    ["media-transcoder-worker-with-a-rather-long-name", 212, 1216],
+    ["postgres", 46, 2870],
+    ["virtual-machine-monitor", 31, 4914],
+    ["photo-indexer", 24, 1630],
+    ["search-node", 17, 3388],
+    ["blog-server", 12, 733],
+    ["container-runtime", 9.5, 412],
+    ["reverse-proxy", 7.2, 96],
+    ["metrics-collector", 6.1, 318],
+    ["redis", 4.8, 221],
+    ["home-automation", 3.9, 540],
+    ["watch-dog-engine", 1.3, 13],
+    ["com.example.synchronization.BackgroundHelperService", 1.1, 268],
+    ["mail-filter", 0.9, 455],
+    ["feed-reader", 0.8, 187],
+    ["kworker/0:1-events", 0.7, null],
+    ["kworker/u16:3-flush", 0.6, null],
+    ["file-share", 0.6, 142],
+    ["backup-agent", 0.5, 386],
+    ["printer-queue", 0.4, 38],
+    ["time-sync", 0.3, 12],
+    ["name-resolver", 0.3, 27],
+    ["sshd", 0.2, 9],
+    ["login-manager", 0.2, 21],
+    ["journal-writer", 0.2, 164],
+    ["network-manager", 0.1, 44],
+    ["device-events", 0.1, 18],
+    ["certificate-renewal", 0, 52],
+    ["firewall-rules", 0, 61],
+    ["update-notifier", 0, 118],
+    ["disk-health", 0, 15],
+    ["power-manager", 0, 23],
+    ["message-bus", 0, 11],
+    ["task-scheduler", 0, 7],
+    ["terminal-multiplexer", 0, 33],
+    ["shell", 0, 8],
+    ["text-editor", 0, 205],
+    ["language-server", 0, 842],
+    ["build-cache", 0, 967],
+    ["package-index", 0, 74],
+    ["audio-server", 0, 29],
+    ["color-profiles", 0, 16],
+    ["thumbnailer", 0, 91],
+    ["ksoftirqd/0", 0, null],
+    ["migration/0", 0, null],
+    ["rcu_preempt", 0, null],
+]);
+
 export const CONTAINER_TAIL_LINES = 100;
 
 export const CONTAINER_LINE_INTERVAL_MS = Object.freeze({ min: 400, max: 4500 });
