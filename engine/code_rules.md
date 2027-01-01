@@ -211,7 +211,7 @@ Every outbound message carries a numeric `data_type`:
 | `3` | Log list | Reply to `get_log_list` |
 | `4` | Log data | Reply to `get_log_data` |
 | `5` | Container list | Reply to `get_containers` |
-| `6` | Process list — `order` (`cpu` or `ram`), `total` number of processes, and up to `PROCESS_LIST_ROWS` `processes`, heaviest first, each with `pid`, `name`, `cpu`, `ram`, `run_time` | Every `PROCESS_INTERVAL` between `start_process_list` and `stop_process_list`, and at once when the order changes |
+| `6` | Process list — `order` (`cpu` or `ram`), `total` number of processes, how many of them are `unreadable` in this order, which are ranked last whatever they use, and up to `PROCESS_LIST_ROWS` `processes`, heaviest first, each with `pid`, `name`, `cpu`, `ram`, `run_time` | Every `PROCESS_INTERVAL` between `start_process_list` and `stop_process_list`, and at once when the order changes |
 | channel | `{ data_type: <channel>, log_line }` — container log line; the client chooses the channel, the front panel from 1000 upwards | While a container stream is active |
 
 Inbound messages are `{ "type": "<name>", "message": <u64> }` with types `start_log`, `get_log_list`, `get_log_data`, `get_containers`, `start_container_output`, `stop_container_output`, `start_process_list` (`0` by CPU, `1` by RAM; a second one changes the order), `stop_process_list`.
@@ -360,7 +360,7 @@ Units are part of the wire contract and are consistent per field:
 2. Never mix decimal and binary units within the payload.
 3. Hardware values are untrusted too: subtract with `saturating_sub`, filter non-finite floats (`NaN` serializes to `null` and breaks charts), and reject implausible readings (see `is_plausible_temperature`).
 4. Filter virtual and system filesystems (`tmpfs`, `overlay`, `devtmpfs`, `/boot`, snap mounts) and count a device mounted multiple times once.
-5. A value the engine has no right to read is sent as `null`, never as 0. On macOS that is the case for the CPU, memory and run time of other users' processes. Exception: on Linux a process that has used no CPU time at all until now shows 0 once more in the first list after it gets busy, which `sysinfo` does not let us detect.
+5. A value the engine has no right to read is sent as `null`, never as 0. On macOS that is the case for the CPU, memory and run time of other users' processes, on Windows for the CPU and run time of protected ones, whose memory is known. Both only without root or administrator rights. Exception: on Linux a process that has used no CPU time at all until now shows 0 once more in the first list after it gets busy, which `sysinfo` does not let us detect.
 6. Missing hardware (no sensors, no disks) produces empty arrays and a `warn`, never an error or a panic.
 
 ---

@@ -45,6 +45,19 @@ pub struct ProcessSample {
     pub run_time: Option<u64>,
 }
 
+impl ProcessSample {
+    /// Whether the engine has no right to read the value this order ranks by.
+    /// Without that right the start time is missing too, which tells it apart
+    /// from a value that is not there yet or does not exist.
+    fn is_unreadable(&self, order: ProcessOrder) -> bool {
+        let is_value_missing = match order {
+            ProcessOrder::Cpu => self.cpu.is_none(),
+            ProcessOrder::Ram => self.ram.is_none(),
+        };
+        self.run_time.is_none() && is_value_missing
+    }
+}
+
 /// The heaviest processes in one order (`data_type` 6).
 ///
 /// No front panel uses this number for a container channel: the current one
@@ -57,6 +70,10 @@ struct ProcessList<'a> {
     order: ProcessOrder,
     /// All processes on the host, not just the ones listed.
     total: usize,
+    /// Processes whose value in this order the engine may not read. They are
+    /// ranked last whatever they use, so the panel has to say that the heaviest
+    /// may be missing.
+    unreadable: usize,
     processes: Vec<&'a ProcessSample>,
 }
 
@@ -90,6 +107,7 @@ fn serialize(
         data_type: 6,
         order,
         total: samples.len(),
+        unreadable: samples.iter().filter(|s| s.is_unreadable(order)).count(),
         processes: ranking::heaviest(samples, order),
     };
     serde_json::to_string(&list).map(Arc::from)
@@ -174,6 +192,7 @@ pub(crate) mod tests {
                 "data_type": 6,
                 "order": "cpu",
                 "total": 1,
+                "unreadable": 0,
                 "processes": [
                     { "pid": 7, "name": "process-7", "cpu": 412.6, "ram": 5742, "run_time": 60 }
                 ],
@@ -200,6 +219,31 @@ pub(crate) mod tests {
             .collect();
         let frames = ProcessFrames::build(&samples).expect("the samples serialize");
         assert_eq!(parsed(&frames, ProcessOrder::Cpu)["total"], 100);
+    }
+
+    #[test]
+    fn processes_without_access_are_counted_but_new_ones_are_not() {
+        let without_access = ProcessSample {
+            run_time: None,
+            ..sample(1, None, None)
+        };
+        let new = sample(2, None, Some(1));
+        let kernel_thread = sample(3, Some(0.0), None);
+        let frames = ProcessFrames::build(&[without_access, new, kernel_thread])
+            .expect("the samples serialize");
+        assert_eq!(parsed(&frames, ProcessOrder::Cpu)["unreadable"], 1);
+        assert_eq!(parsed(&frames, ProcessOrder::Ram)["unreadable"], 1);
+    }
+
+    #[test]
+    fn a_process_whose_ram_is_known_without_access_is_missing_by_cpu_only() {
+        let protected = ProcessSample {
+            run_time: None,
+            ..sample(1, None, Some(900))
+        };
+        let frames = ProcessFrames::build(&[protected]).expect("the samples serialize");
+        assert_eq!(parsed(&frames, ProcessOrder::Cpu)["unreadable"], 1);
+        assert_eq!(parsed(&frames, ProcessOrder::Ram)["unreadable"], 0);
     }
 
     #[test]
