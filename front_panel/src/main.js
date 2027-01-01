@@ -204,6 +204,7 @@ async function main() {
         transport,
         stores,
         streams,
+        portals,
         display,
         panel,
         controls,

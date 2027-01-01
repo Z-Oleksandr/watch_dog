@@ -2,6 +2,8 @@
 
 :root {
     --z-demo: 30;
+    /* Keeps docker log windows clear of the ribbon. */
+    --portal-inset-bottom: 48px;
 }
 
 .demo-ribbon {

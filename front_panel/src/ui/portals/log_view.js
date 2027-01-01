@@ -131,7 +131,6 @@ export class LogView {
     destroy() {
         this.#abort.abort();
         clearTimeout(this.#timer);
-        this.#waiting = [];
     }
 
     get #isConcealed() {
