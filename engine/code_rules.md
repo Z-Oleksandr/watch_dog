@@ -336,7 +336,8 @@ Units are part of the wire contract and are consistent per field:
 | `disks_space` | GB (10⁹ bytes) |
 | `disks_used_space` | MB (10⁶ bytes) |
 | `init_ram_total`, `ram_total`, `ram_used` | MB (10⁶ bytes) |
-| `network_received`, `network_transmitted` | KB (10³ bytes) since previous tick, over the hardware interfaces (see `net_interfaces.rs`) |
+| `network_received`, `network_transmitted` | KB (10³ bytes) since the previous reading, over the hardware interfaces (see `net_interfaces.rs`) |
+| `network_interval_ms` | ms between the two network readings, at least 1. Ticks come late on a busy machine, so clients divide by it to get a rate |
 | `cpu_usage` | percent per logical CPU |
 | `temperatures`, `critical`, `disks_temperatures`, `disks_temp_warning` | °C |
 | `battery.percent` | percent of full charge |

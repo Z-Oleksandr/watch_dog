@@ -338,6 +338,15 @@ Drive temperatures ride on existing frames: `disks_temp_warning` (topology) and
 °C arrays aligned with `disks_space`, with `null` for a disk without a sensor.
 The validator rejects a length mismatch; the panel skips unchanged values.
 
+The battery does the same: `has_battery` (topology) and `battery` (stats, refreshed
+every 10th frame) are both optional and missing on a machine without one. `battery`
+is `null` after a failed read, otherwise `{ percent, external_power, charging }` with
+`percent` from 0 to 100.
+
+`network_interval_ms` (stats) is the time over which `network_received` and
+`network_transmitted` were counted. A rate divides by it. Older engines do not send
+it; the panel then assumes one second.
+
 ### Rules
 
 1. **One protocol module.** `protocol/messages.js` holds the `DATA_TYPE` and `REQUEST_TYPE` constants and a validator per frame type. No other file spells `data_type` or a request string.
@@ -603,7 +612,7 @@ Canvas, three.js, and Chart.js render modules import `theme` and never contain a
 
 1. Every animation respects `@media (prefers-reduced-motion: reduce)`.
 2. Animate `transform` and `opacity` only. Never animate `width`, `height`, `top`, `left`, or `box-shadow` in a loop.
-3. Breakpoints at `≤ 768px` (phone: single column) and `≤ 1200px` (tablet: two columns) at minimum. The panel is designed to be opened from a phone on the LAN.
+3. Breakpoints at `< 768px` (phone: single column; `MOBILE_BREAKPOINT_PX` in `panel.js` is the same width) and `≤ 1200px` (tablet: two columns) at minimum. The panel is designed to be opened from a phone on the LAN.
 4. `overflow-y: hidden` on `body` is acceptable only with an in-app scroll surface that works on touch. Verify on a real phone, not just DevTools.
 
 ---
@@ -834,12 +843,10 @@ What remains, ordered by value:
    simulated engine in `src/demo/` already drives the real `Transport` in a
    Vitest test; a Playwright run against the `build:demo` output would cover
    the rendered flows on every PR.
-3. **Renderer tests.** `DecoGauge`, `ControlPanel` and the chart window have no
-   automated coverage; they need a canvas mock or visual snapshots.
-4. **System info layout at narrow widths.** The "specifications" plaque overlaps
-   the first row of the right column below ~900 px; the columns should start
-   below the plaque.
-5. **Container channel 0.** The wire convention gives container 0 the same
+3. **Renderer tests.** The chart window has no automated coverage, and the tests
+   of `DecoGauge` and `ControlPanel` run on a fake canvas (`test/fake_canvas.js`)
+   that does not check what is drawn; that needs visual snapshots.
+4. **Container channel 0.** The wire convention gives container 0 the same
    `data_type` as the topology frame. The dispatcher disambiguates by
    `log_line`; a future protocol revision should give streams their own
    `data_type` and carry the channel as a field.
@@ -853,6 +860,13 @@ What remains, ordered by value:
 - Every listener group is owned by an `AbortController`; `destroy()` aborts it.
 - Colors and fonts in canvas, WebGL and chart code come from `util/theme.js`,
   which reads the `:root` custom properties in `deco.css`.
+- The 3D panel renders on demand. Whatever changes its look calls its `onChange`,
+  which requests a frame; callers of `assign()`, `press()` or `toggle()` do not.
+- The top gauges and the teleprinter share the height that the other panels of
+  the centre column leave (`.vitals-row` and `.display_2` in `deco.css`); the
+  specifications take their height from the number of rows.
+- `LineBuffer` holds everything the teleprinter shows. `Display` changes it and
+  then renders, and never reads text back from its rows.
 - `__DEV__` gates the query-string mocks, the `?ws=` endpoint override and the
   `window.__watchdog` hook used by headless checks; none exist in production.
 - `__DEMO__` gates the simulated engine; it is true only in `build:demo`,
@@ -864,4 +878,4 @@ What remains, ordered by value:
 
 ---
 
-**Last Updated**: 2026-12-31
+**Last Updated**: 2027-01-01
