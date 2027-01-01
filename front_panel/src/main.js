@@ -65,6 +65,7 @@ async function main() {
     getTheme();
     const reducedMotion = prefersReducedMotion();
 
+    const info = new InfoDisplay(requireElement(".display"));
     const displayRoot = requireElement(".display_2");
     const display = new Display(displayRoot, { isMobile: isMobile(), reducedMotion });
     attachDisplayScroll(displayRoot, display);
@@ -77,7 +78,6 @@ async function main() {
         netDown: requireElement("#net-down-gauge"),
         netUp: requireElement("#net-up-gauge"),
     });
-    const info = new InfoDisplay(requireElement(".display"));
 
     const controlsRoot = requireElement(".control2");
     const controlsLoading = createControls(controlsRoot, display);

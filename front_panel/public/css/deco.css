@@ -391,8 +391,11 @@ body {
 
 .display_2 {
     height: 20vh;
-    padding: 1.2vh 1vw;
+    padding: max(1.6vh, 12px) 1vw 0;
     overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
 }
 
 .display2Row {
@@ -400,8 +403,18 @@ body {
     text-shadow: 0 0 5px rgba(224, 160, 32, 0.45);
     font-family: orbitron;
     font-size: 1.5vh;
-    padding: 2.69px;
+    line-height: 1.65;
+    padding: 0 2.69px;
     margin: 0;
+    flex: none;
+}
+
+/*
+ * Free space stays below the newest line. Only when wrapped lines need more
+ * than the height does the oldest line leave at the top.
+ */
+.display2Row:last-child {
+    margin-bottom: auto;
 }
 
 .control2 {
@@ -483,11 +496,6 @@ body {
 
     .cluster-members-inner {
         grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
-    }
-
-    .display_2 {
-        height: auto;
-        min-height: 14vh;
     }
 
     .display {
