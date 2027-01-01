@@ -23,3 +23,31 @@ pub fn used_bytes(process: &Process) -> u64 {
 pub fn used_bytes(process: &Process) -> u64 {
     process.memory()
 }
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use libproc::pid_rusage::{pidrusage, RUsageInfoV2};
+    use sysinfo::{Pid, ProcessesToUpdate, System};
+
+    use super::*;
+
+    #[test]
+    fn the_footprint_is_used_and_not_the_resident_memory() {
+        let pid = std::process::id();
+        let mut system = System::new();
+        system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(pid)]), true);
+        let process = system
+            .process(Pid::from_u32(pid))
+            .expect("the running test is a process");
+        let usage = pidrusage::<RUsageInfoV2>(i32::try_from(pid).expect("a PID fits"))
+            .expect("the running test is readable");
+
+        let used = used_bytes(process);
+        assert!(
+            used.abs_diff(usage.ri_phys_footprint) < used.abs_diff(usage.ri_resident_size),
+            "used {used}, footprint {}, resident {}",
+            usage.ri_phys_footprint,
+            usage.ri_resident_size
+        );
+    }
+}
