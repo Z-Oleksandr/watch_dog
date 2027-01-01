@@ -81,8 +81,9 @@ async fn run<R: ReadProcesses>(feed: &ProcessFeed, new_reader: impl Fn() -> R) {
 /// Publishes a list every `PROCESS_INTERVAL` until nobody is subscribed.
 ///
 /// Reads stop with the last subscriber, but the reader and its schedule stay
-/// until a full interval has passed without one. Otherwise a client that subscribes and leaves in a
-/// loop could restart the warm-up reads without pause.
+/// until a full interval has passed without one. Otherwise a client that
+/// subscribes and leaves in a loop could restart the warm-up reads without
+/// pause.
 async fn serve_subscribers<R: ReadProcesses>(
     feed: &ProcessFeed,
     reader: R,

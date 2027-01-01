@@ -116,6 +116,26 @@ fn the_host_lists_this_test_with_its_memory() {
     assert!(own.ram.is_some());
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_with_several_threads_is_listed_once() {
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let thread = std::thread::Builder::new()
+        .name("extra-thread".to_string())
+        .spawn(move || released.recv())
+        .expect("a thread starts");
+    let samples = SystemReader::new().read();
+    drop(release);
+    thread
+        .join()
+        .expect("the thread ends")
+        .expect_err("nothing was sent");
+
+    let own = std::process::id();
+    assert_eq!(samples.iter().filter(|s| s.pid == own).count(), 1);
+    assert!(samples.iter().all(|s| s.name != "extra-thread"));
+}
+
 #[cfg(unix)]
 mod with_a_real_process {
     use std::io::Write;
