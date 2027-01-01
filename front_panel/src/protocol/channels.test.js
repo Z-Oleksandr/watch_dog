@@ -1,26 +1,23 @@
 import { describe, expect, it } from "vitest";
 
-import { channelFor, encodeStreamRequest } from "./channels.js";
+import { FIRST_STREAM_CHANNEL, encodeStreamRequest } from "./channels.js";
+import { DATA_TYPE } from "./messages.js";
 
 describe("channels", () => {
     // Vectors mirror engine/src/docker_mon/stream_container.rs tests.
-    it("doubles_the_index_digits_for_the_channel", () => {
-        expect(channelFor(2)).toBe(22);
-        expect(channelFor(10)).toBe(1010);
-        expect(channelFor(9)).toBe(99);
-        expect(channelFor(0)).toBe(0);
-    });
-
     it("encodes_the_start_request_the_engine_expects", () => {
-        expect(encodeStreamRequest(2)).toBe(29989922);
-        expect(encodeStreamRequest(10)).toBe(10998991010);
-        expect(encodeStreamRequest(9)).toBe(99989999);
-        expect(encodeStreamRequest(0)).toBe(9989900);
+        expect(encodeStreamRequest(2, 22)).toBe(29989922);
+        expect(encodeStreamRequest(10, 1010)).toBe(10998991010);
+        expect(encodeStreamRequest(0, 1000)).toBe(998991000);
     });
 
-    it("rejects_invalid_indexes", () => {
-        expect(() => channelFor(-1)).toThrow(RangeError);
-        expect(() => channelFor(1.5)).toThrow(RangeError);
-        expect(() => encodeStreamRequest(10 ** 12)).toThrow(RangeError);
+    it("keeps_stream_channels_apart_from_the_other_frame_types", () => {
+        expect(FIRST_STREAM_CHANNEL).toBeGreaterThan(Math.max(...Object.values(DATA_TYPE)));
+    });
+
+    it("rejects_invalid_numbers", () => {
+        expect(() => encodeStreamRequest(-1, 1000)).toThrow(RangeError);
+        expect(() => encodeStreamRequest(1, 1.5)).toThrow(RangeError);
+        expect(() => encodeStreamRequest(10 ** 12, 1000)).toThrow(RangeError);
     });
 });

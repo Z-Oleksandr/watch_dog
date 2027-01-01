@@ -32,7 +32,8 @@ export function containerListFrame() {
 
 /**
  * The container output streams of one connection. Like the engine, a stream
- * sends the last lines of the log first and then follows it until stopped.
+ * sends the last lines of the log first and then follows it until stopped, and
+ * a request on a channel that is already streaming changes nothing.
  */
 export class ContainerStreams {
     #random;
@@ -60,9 +61,10 @@ export class ContainerStreams {
         const decoded = decodeStreamRequest(message);
         const name = decoded ? CONTAINER_NAMES[decoded.index] : undefined;
         if (!decoded || name === undefined) return false;
-        this.stop(decoded.channel);
-        this.#sendTail(name, decoded.channel);
-        this.#scheduleNext(name, decoded.channel);
+        if (!this.#timers.has(decoded.channel)) {
+            this.#sendTail(name, decoded.channel);
+            this.#scheduleNext(name, decoded.channel);
+        }
         return true;
     }
 

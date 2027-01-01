@@ -102,13 +102,15 @@ describe("SimulatedEngineSocket", () => {
     it("streams_container_output_until_stopped", () => {
         const { socket, frames } = connect();
         vi.advanceTimersByTime(OPEN_DELAY_MS);
-        socket.send(encodeRequest(REQUEST_TYPE.START_CONTAINER_OUTPUT, encodeStreamRequest(1)));
+        socket.send(
+            encodeRequest(REQUEST_TYPE.START_CONTAINER_OUTPUT, encodeStreamRequest(1, 1000))
+        );
         vi.advanceTimersByTime(REPLY_DELAY_MS);
         const lines = frames.filter((f) => typeof f.log_line === "string");
         expect(lines.length).toBeGreaterThan(0);
-        expect(lines.every((f) => f.data_type === 11)).toBe(true);
+        expect(lines.every((f) => f.data_type === 1000)).toBe(true);
 
-        socket.send(encodeRequest(REQUEST_TYPE.STOP_CONTAINER_OUTPUT, 11));
+        socket.send(encodeRequest(REQUEST_TYPE.STOP_CONTAINER_OUTPUT, 1000));
         vi.advanceTimersByTime(REPLY_DELAY_MS);
         const count = frames.length;
         vi.advanceTimersByTime(60_000);
@@ -132,7 +134,9 @@ describe("SimulatedEngineSocket", () => {
     it("leaves_no_timers_after_close", () => {
         const { socket, events } = connect();
         vi.advanceTimersByTime(OPEN_DELAY_MS + STREAM_DELAY_MS + TICK_MS);
-        socket.send(encodeRequest(REQUEST_TYPE.START_CONTAINER_OUTPUT, encodeStreamRequest(0)));
+        socket.send(
+            encodeRequest(REQUEST_TYPE.START_CONTAINER_OUTPUT, encodeStreamRequest(0, 1000))
+        );
         vi.advanceTimersByTime(REPLY_DELAY_MS);
         socket.close(1000, "bye");
         vi.advanceTimersByTime(0);

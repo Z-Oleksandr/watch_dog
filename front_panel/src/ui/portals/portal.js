@@ -45,6 +45,7 @@ export class ContainerOutputPortal {
     #gesture = null;
     #lastTimestamp = "";
     #mayRepeat = false;
+    #hasLostStream = false;
 
     /**
      * @param {number} channel
@@ -70,9 +71,10 @@ export class ContainerOutputPortal {
     /** Appends a raw engine log line, formatted as `[time] => message`. */
     addLine(rawLine) {
         const [timestamp, ...rest] = rawLine.split(" ");
-        if (this.#mayRepeat && timestamp <= this.#lastTimestamp) {
+        if (this.#hasLostStream || (this.#mayRepeat && timestamp <= this.#lastTimestamp)) {
             this.#log.clear();
         }
+        this.#hasLostStream = false;
         this.#mayRepeat = false;
         this.#lastTimestamp = timestamp;
         this.#log.add(`[${formatLogTimestamp(timestamp)}] => ${stripAnsi(rest.join(" "))}`);
@@ -86,6 +88,14 @@ export class ContainerOutputPortal {
      */
     expectRepeat() {
         this.#mayRepeat = true;
+    }
+
+    /**
+     * Call when the connection was lost. The next line then belongs to a new
+     * stream, and the log starts over, because lines may be missing in between.
+     */
+    loseStream() {
+        this.#hasLostStream = true;
     }
 
     /** @param {import("./portal_geometry.js").Size} area */

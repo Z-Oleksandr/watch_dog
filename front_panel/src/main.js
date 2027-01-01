@@ -180,7 +180,7 @@ async function main() {
                 announceConnected();
             }
         } else if (state === STATE.CLOSED) {
-            streams.clear();
+            portals.loseStreams();
             if (boot.hasRun) {
                 display.writeLine("WebSocket connection closed");
                 panel.zero();

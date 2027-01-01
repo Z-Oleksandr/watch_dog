@@ -5,7 +5,7 @@
  *
  * Client -> engine: `{ "type": <REQUEST_TYPE>, "message": <non-negative int> }`
  * Engine -> client: every frame carries `data_type`; see DATA_TYPE. Values of
- * 6 and above are container output channels (see ./channels.js).
+ * FIRST_STREAM_CHANNEL and above are container output channels (see ./channels.js).
  */
 
 export const DATA_TYPE = Object.freeze({

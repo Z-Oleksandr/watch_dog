@@ -67,6 +67,11 @@ export class PortalManager {
         this.#raise(portal);
     }
 
+    /** Call when the connection was lost, which ends every stream. */
+    loseStreams() {
+        this.#portals.forEach((portal) => portal.loseStream());
+    }
+
     close(channel) {
         const portal = this.#portals.get(channel);
         if (!portal) {
