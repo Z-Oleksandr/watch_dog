@@ -70,6 +70,11 @@ pub const READ_BUFFER_SIZE: usize = 4 * 1024;
 /// Upper bound on concurrent WebSocket connections.
 pub const MAX_CONNECTIONS: usize = 32;
 
+/// How long a client may take to complete the WebSocket handshake. Until then
+/// it occupies a connection slot, so silent clients could lock everyone out.
+/// Kept below `SHUTDOWN_GRACE`.
+pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// Shortest time between two warnings about refused web pages. A page can
 /// reconnect many times a second, which would otherwise fill the log.
 pub const REFUSAL_LOG_INTERVAL: Duration = Duration::from_secs(60);

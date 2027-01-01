@@ -1,6 +1,8 @@
+use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use futures::StreamExt;
 use log::{debug, info, warn};
@@ -37,7 +39,10 @@ pub async fn handle(raw_stream: TcpStream, addr: SocketAddr, ctx: Arc<AppContext
         }
     };
 
-    let Some(ws_stream) = handshake(raw_stream, addr, &ctx.origins).await else {
+    let handshake = handshake(raw_stream, addr, &ctx.origins);
+    let Some(ws_stream) =
+        finish_in_time(handshake, config::HANDSHAKE_TIMEOUT, &ctx.shutdown, addr).await
+    else {
         return;
     };
 
@@ -107,6 +112,26 @@ async fn handshake(
             warn!("WebSocket handshake with {} failed: {}", addr, e);
             None
         }
+    }
+}
+
+/// Abandons a handshake that exceeds the limit or is overtaken by shutdown,
+/// which drops its connection.
+async fn finish_in_time<T>(
+    handshake: impl Future<Output = Option<T>>,
+    limit: Duration,
+    shutdown: &CancellationToken,
+    addr: SocketAddr,
+) -> Option<T> {
+    tokio::select! {
+        _ = shutdown.cancelled() => None,
+        finished = timeout(limit, handshake) => match finished {
+            Ok(accepted) => accepted,
+            Err(_) => {
+                debug!("Client {} did not finish its handshake within {:?}", addr, limit);
+                None
+            }
+        },
     }
 }
 
@@ -238,12 +263,11 @@ async fn ping_loop(
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
-    use std::future::Future;
-    use std::time::Duration;
 
     use futures::SinkExt;
     use serde_json::Value;
     use sysinfo::Components;
+    use tokio::io::AsyncReadExt;
     use tokio::net::TcpListener;
     use tokio::sync::{broadcast, Semaphore};
     use tokio_tungstenite::client_async;
@@ -458,6 +482,49 @@ mod tests {
             assert!(matches!(refusal, Err(WsError::Http(_))));
         }
         engine.connect().await;
+    }
+
+    /// A connection whose client never sends its handshake, as the engine sees
+    /// it, together with the client's end.
+    async fn silent_connection() -> (TcpStream, TcpStream, SocketAddr) {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("a loopback port is available");
+        let addr = listener.local_addr().expect("the listener is bound");
+        let client = TcpStream::connect(addr)
+            .await
+            .expect("the listener accepts");
+        let (stream, peer) = listener.accept().await.expect("a client is waiting");
+        (stream, client, peer)
+    }
+
+    #[tokio::test]
+    async fn a_client_that_never_sends_its_handshake_is_dropped() {
+        let (stream, mut client, peer) = silent_connection().await;
+        let policy = OriginPolicy::new("");
+        let limit = Duration::from_millis(20);
+        let handshake = handshake(stream, peer, &policy);
+        let shutdown = CancellationToken::new();
+        let accepted = within_patience(
+            "the limit",
+            finish_in_time(handshake, limit, &shutdown, peer),
+        )
+        .await;
+        assert!(accepted.is_none());
+        let received = within_patience("the connection to end", client.read(&mut [0; 1])).await;
+        assert_eq!(received.expect("the connection ends cleanly"), 0);
+    }
+
+    #[tokio::test]
+    async fn shutdown_drops_a_client_that_is_still_in_its_handshake() {
+        let engine = TestEngine::start().await;
+        let mut silent = TcpStream::connect(engine.addr)
+            .await
+            .expect("the engine is listening");
+        engine.connect().await;
+        engine.shutdown.cancel();
+        let received = within_patience("the connection to end", silent.read(&mut [0; 1])).await;
+        assert_eq!(received.expect("the connection ends cleanly"), 0);
     }
 
     #[tokio::test]
