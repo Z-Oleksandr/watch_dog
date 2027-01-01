@@ -132,6 +132,12 @@ Loopback traffic is never counted. On Linux and macOS with a hardware interface,
 
 Recordings contain the same totals, so a recording made by an older version can show higher rates, as those included loopback and virtual interfaces.
 
+### Docker log windows
+
+"docker log" opens a window that follows the output of a running container. Drag it by its title, and resize it at the right edge, the bottom edge or the lower right corner; with the corner focused, the arrow keys do the same. `_` minimizes it to the bottom of the screen. A window stays in place while the page scrolls, and always inside the browser window.
+
+It follows new lines only while it is scrolled to the end, so scroll up to read in peace. It keeps the last 500 lines. Selecting a container that already has a window brings that window to the front. After a lost connection or a restart of the container, select it again to go on. The engine sends the last 100 lines then, so if more were written meanwhile, the older ones are missing.
+
 ### Battery gauge
 
 On a machine with an internal battery, a fourth gauge in the top row shows its charge, refreshed every 10 seconds. Two batteries are shown as one, weighted by capacity. A small, glowing `AC` above the needle hub means that the charger is connected, and a `+` after the charge (`64 % +`) that the battery is charging. The number turns red at 20 % and below while the charger is not connected, and reads `--` while the battery cannot be read. A battery that does not answer within 5 seconds when the engine starts is not shown; restart the engine to look again. Batteries of mice, keyboards and other accessories are not shown. On Windows, a UPS connected by USB can be taken for a battery.

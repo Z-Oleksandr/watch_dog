@@ -557,7 +557,7 @@ The dashboard runs 24/7 on a wall-mounted device. Leaks that take a day to matte
 
 ### Bounded Everything
 
-1. The teleprinter buffer (42 lines), portal log containers, and any queue have a hard cap. Portal logs drop the oldest DOM rows beyond `MAX_PORTAL_LINES` (e.g. 500). Container output is unbounded on the engine side; the client must not mirror that.
+1. The teleprinter buffer (42 lines), portal log containers, and any queue have a hard cap. Portal logs drop the oldest DOM rows beyond `MAX_LOG_LINES` (500). Container output is unbounded on the engine side; the client must not mirror that.
 2. Text queues waiting on the typing animation are capped. If the operator triggers 40 lines while one is typing, coalesce or drop with a "..." marker.
 3. No per-message allocation of large objects. Reuse typed arrays for series data; reuse `Path2D` for static gauge geometry.
 
@@ -853,6 +853,11 @@ What remains, ordered by value:
 
 ### Conventions Established
 
+- Container windows live in `.portal-layer`, which covers the page without taking
+  clicks. A window is raised by `z-index` and never moved in the DOM, because a
+  moved element loses its scroll position and its focus.
+- `LogView` writes at most ten times a second and owns the reading place. Whatever
+  changes the size of a log notes the place before and shows it again afterwards.
 - `main.js` is the only module with side effects at import; everything else
   exports classes or functions and is constructed there.
 - Frames are validated in `protocol/messages.js` before any handler runs; a
