@@ -223,8 +223,8 @@ pub fn get_index_and_channel(message: &str) -> Option<(u32, u32)> {
 mod tests {
     use super::*;
 
-    // The panel encodes a request as `<index>99899<channel>`, where the channel
-    // is the index with its digits doubled: index 2 -> channel 22.
+    // The panel encodes a request as `<index>99899<channel>` and chooses the
+    // channel freely.
     #[test]
     fn parses_index_and_channel() {
         assert_eq!(get_index_and_channel("29989922"), Some((2, 22)));

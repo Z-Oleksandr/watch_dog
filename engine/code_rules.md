@@ -209,7 +209,7 @@ Every outbound message carries a numeric `data_type`:
 | `3` | Log list | Reply to `get_log_list` |
 | `4` | Log data | Reply to `get_log_data` |
 | `5` | Container list | Reply to `get_containers` |
-| channel | `{ data_type: <channel>, log_line }` — container log line | While a container stream is active |
+| channel | `{ data_type: <channel>, log_line }` — container log line; the client chooses the channel, the front panel from 1000 upwards | While a container stream is active |
 
 Inbound messages are `{ "type": "<name>", "message": <u64> }` with types `start_log`, `get_log_list`, `get_log_data`, `get_containers`, `start_container_output`, `stop_container_output`.
 
@@ -553,7 +553,7 @@ Places where the current code does not yet meet these rules. Fix them opportunis
 
 1. **Unbounded recording duration**: `start_log`'s `duration_in_hours` (client `u64`) is multiplied by 3600 unchecked in `logfiles::recorder::run` — overflow panics in debug and wraps in release. Enforce a maximum duration and use `checked_mul` ([§5](#5-input-validation), [§11](#11-file-system--recorded-logs)).
 2. **Truncating casts of client input**: `incoming.message as u32` in `ws::read` for `get_log_data` and `stop_container_output`. Use `u32::try_from` ([§5](#5-input-validation)).
-3. **Container channel collides with `data_type` 0**: container index 0 encodes to channel 0, the same value as the `SystemData` message ([§6](#6-wire-protocol-contract), rule 2).
+3. **Container channels are not checked**: a client can ask for a channel that equals another `data_type` ([§6](#6-wire-protocol-contract), rule 2). Front panels before the channels from 1000 did so for container 0.
 4. **Non-atomic log writes**: `write_json` truncates and rewrites the target file in place; a crash mid-write corrupts the recording ([§11](#11-file-system--recorded-logs)).
 5. **DNS rebinding passes the `Origin` check** ([§16](#16-security), rule 4): a hostile site that points its own name at this machine after its page has loaded sends an `Origin` and a `Host` that agree, on the panel's port 9000 as well as on the engine's port 8999. Closing it means accepting only known host names, which breaks the panel for everyone who uses their own domain until they list it.
 6. **No `#![forbid(unsafe_code)]`** at the crate root ([§16](#16-security)).
