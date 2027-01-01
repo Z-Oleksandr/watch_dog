@@ -60,20 +60,34 @@ Note: the launcher makes the engine binary executable itself. If that fails (rea
 | `ENGINE_ADDR` | `127.0.0.1:8999` | Where the host forwards `/ws` to. Must match the engine's `WATCH_DOG_ADDR`. |
 | `FRONT_PANEL_LOG` | `info` | Host log verbosity: `off`, `error`, `warn`, `info` or `debug`. |
 
-`GET /health` on the front panel port returns `{"status":"ok"}` for process managers and reverse proxies. If you put the panel behind HTTPS, the page connects with `wss://` automatically.
+`GET /health` on the front panel port returns `{"status":"ok"}` for process managers and reverse proxies. If you put the panel behind HTTPS, the page connects with `wss://` automatically; see [Reverse proxies and other origins](#reverse-proxies-and-other-origins).
 
 ### Engine configuration (optional)
 
-The engine reads two environment variables, both optional:
+The engine reads three environment variables, all optional:
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `WATCH_DOG_ADDR` | `0.0.0.0:8999` | Address the engine binds to. When started through the npm scripts it defaults to `127.0.0.1:8999`, since browsers reach it through the front panel's proxy. |
 | `WATCH_DOG_LOG` | `info` | Log verbosity: `off`, `error`, `warn`, `info`, `debug` or `trace`. `RUST_LOG` is honoured too. |
+| `WATCH_DOG_ALLOWED_ORIGINS` | none | Extra web origins that may connect, separated by commas, for example `https://panel.example.com`. Only needed in the cases [below](#reverse-proxies-and-other-origins). |
 
 The engine stops cleanly on `SIGINT` and `SIGTERM`, closing open browser connections with a proper close frame first, so `pm2 restart watch_dog` and `pm2 stop watch_dog` are safe.
 
 Note: the set of disks and temperature sensors is detected once when the engine starts. If you attach a new drive, restart the engine to have it appear on the panel.
+
+### Reverse proxies and other origins
+
+Any website can ask a browser to connect to an address in your network. The engine therefore accepts a browser connection only from watch_dog's own page: the host and port in the browser's address bar must be the ones the request was sent to. This works without configuration for `localhost`, IP addresses, `name.local`, your own domain name, mapped ports and SSH tunnels. Programs that are not browsers normally send no `Origin` header and are accepted as well.
+
+A reverse proxy in front of the panel must pass the `Host` header on unchanged:
+
+- **nginx** replaces it by default, also in the WebSocket example of its documentation. Add `proxy_set_header Host $http_host;` to the location. `$host` leaves out the port, so it only works on ports 80 and 443.
+- **Apache** replaces it by default. Set `ProxyPreserveHost On`.
+
+If the proxy cannot do that, or if the page is served from somewhere else than the panel, list the origin exactly as the browser shows it, with scheme and port and without a path: `WATCH_DOG_ALLOWED_ORIGINS=https://panel.example.com`. Under pm2, a changed variable takes effect with `pm2 restart watch_dog --update-env`.
+
+If your own page is refused, the panel stays closed, the teleprinter keeps printing `Reconnecting in ...`, and the browser console reports a failed WebSocket connection (Chrome names the code, 403). The engine log then has a line `Refused a browser connection from ...` with the origin and the host it compared. It is written at most once a minute.
 
 ### Drive temperatures
 
@@ -147,7 +161,7 @@ From `front_panel/`:
 - `npm run dev` serves the page with automatic restarts of the host (run the engine separately with `npm run launch:none` plus `cargo run` in `engine/`, or use `npm run launch`).
 - `npm run build:dev` rebuilds the bundle on every change; `npm run build` produces the production bundle in `dist/`.
 - `npm run check` runs ESLint, Prettier and the Vitest suite; CI runs the same plus the builds and the dependency audits. [RELEASING.md](RELEASING.md#ci) lists every check with its local command.
-- Development builds accept `?ws=ws://host:8999` to connect straight to a remote engine, and `?mock_temps=1|none` / `?mock_disks=N` to fake sensors (mocked disks include drive temperatures). Neither exists in production builds.
+- Development builds accept `?mock_temps=1|none` / `?mock_disks=N` to fake sensors (mocked disks include drive temperatures), and `?ws=ws://host:8999` to connect straight to a remote engine. The front panel host's Content Security Policy blocks such a connection, so `?ws=` only works when another web server serves the page, and the engine must list that server's origin in `WATCH_DOG_ALLOWED_ORIGINS`. None of these exist in production builds.
 - Coding rules live in `engine/code_rules.md` and `front_panel/code_rules.md`.
 
 ## Website demo
