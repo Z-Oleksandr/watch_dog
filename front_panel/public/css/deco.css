@@ -200,7 +200,9 @@ body {
     max-height: calc(var(--dial-limit) + var(--dial-padding));
     display: flex;
     align-items: stretch;
-    gap: 10px;
+    --dial-gap: 10px;
+    --divider-distance: var(--dial-gap);
+    gap: var(--dial-gap);
     padding: 12px 16px 8px;
 }
 
@@ -208,6 +210,39 @@ body {
     flex: 1 1 0;
     min-width: 0;
     aspect-ratio: auto;
+}
+
+/*
+ * A brass line with a diamond, in the middle of the gap before the first dial
+ * of a group. It takes no room of its own, and a hidden dial hides it too.
+ */
+.vitals-group-start::before,
+.vitals-group-start::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: calc(var(--divider-distance) / -2);
+    transform: translate(-50%, -50%);
+}
+
+.vitals-group-start::before {
+    width: 1px;
+    height: 78%;
+    background: linear-gradient(
+        transparent,
+        var(--brass-dark) 25%,
+        var(--brass) 50%,
+        var(--brass-dark) 75%,
+        transparent
+    );
+}
+
+.vitals-group-start::after {
+    width: 7px;
+    height: 7px;
+    transform: translate(-50%, -50%) rotate(45deg);
+    background: var(--charcoal);
+    border: 1px solid var(--brass);
 }
 
 .deco-cluster {
@@ -514,6 +549,8 @@ body {
         justify-content: space-evenly;
         align-items: center;
         max-height: none;
+        /* Dials at their full size leave wider gaps: a quarter of the free width each. */
+        --divider-distance: max(var(--dial-gap), (100vw - 512px) / 4);
     }
 
     .vitals-row .deco-gauge {
@@ -526,6 +563,11 @@ body {
     /* Four dials stand two by two. */
     .vitals-row:has(> .battery-slot:not([hidden])) .deco-gauge {
         flex-basis: 40%;
+    }
+
+    .vitals-row:has(> .battery-slot:not([hidden])) .vitals-group-start::before,
+    .vitals-row:has(> .battery-slot:not([hidden])) .vitals-group-start::after {
+        content: none;
     }
 
     .display_2 {
