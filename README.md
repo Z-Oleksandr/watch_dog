@@ -134,7 +134,7 @@ Recordings contain the same totals, so a recording made by an older version can 
 
 ### Battery gauge
 
-On a machine with an internal battery, a fourth gauge in the top row shows its charge, refreshed every 10 seconds. Two batteries are shown as one, weighted by capacity. A small `AC` above the needle hub means that the charger is connected, and a `+` after the charge (`64 % +`) that the battery is charging. The number turns red at 20 % and below while the charger is not connected, and reads `--` while the battery cannot be read. A battery that does not answer within 5 seconds when the engine starts is not shown; restart the engine to look again. Batteries of mice, keyboards and other accessories are not shown. On Windows, a UPS connected by USB can be taken for a battery.
+On a machine with an internal battery, a fourth gauge in the top row shows its charge, refreshed every 10 seconds. Two batteries are shown as one, weighted by capacity. A small, glowing `AC` above the needle hub means that the charger is connected, and a `+` after the charge (`64 % +`) that the battery is charging. The number turns red at 20 % and below while the charger is not connected, and reads `--` while the battery cannot be read. A battery that does not answer within 5 seconds when the engine starts is not shown; restart the engine to look again. Batteries of mice, keyboards and other accessories are not shown. On Windows, a UPS connected by USB can be taken for a battery.
 
 On Linux, some batteries report neither charging nor discharging when a charge limit holds them ("Unknown"). The panel then shows `AC`, even if the charger is not connected.
 
