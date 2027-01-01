@@ -39,6 +39,7 @@
     --font-body: "Josefin Sans", sans-serif;
     /* Height of a plaque's title tab plus a gap, for content that starts below it. */
     --plaque-clearance: 20px;
+    --page-padding-y: 12px;
     --z-cover: 2;
     --z-plaque: 3;
     --z-chart: 20;
@@ -99,9 +100,11 @@ body {
 
 .container {
     display: grid;
+    --center-width: calc(0.6 * (100vw - 56px));
     grid-template-columns: 1fr 3fr 1fr;
+    grid-template-rows: minmax(0, 1fr);
     gap: 14px;
-    padding: 12px 14px;
+    padding: var(--page-padding-y) 14px;
     height: 100vh;
     align-items: stretch;
 }
@@ -122,9 +125,11 @@ body {
     flex-direction: column;
     gap: 12px;
     min-width: 0;
+    min-height: 0;
 }
 
 .deco-crest {
+    flex: none;
     height: 3.4vh;
     background:
         radial-gradient(circle at 50% 100%, var(--brass) 0 4px, transparent 5px),
@@ -177,19 +182,31 @@ body {
     inset: 0;
     width: 100%;
     height: 100%;
+    /* Keeps the dial round while its box changes shape, until it is redrawn. */
+    object-fit: contain;
 }
 
+/*
+ * The dials and the teleprinter share the height the other panels leave: both
+ * start from a fixed height and grow by the same amount. The row stops growing
+ * where three dials would fill its width; a fourth dial changes no height.
+ */
 .vitals-row {
+    --dial-limit: calc((var(--center-width) - 52px) / 3);
+    --dial-padding: 20px;
+    flex: 1 1 calc(min(21vh, var(--dial-limit)) + var(--dial-padding));
+    min-height: 0;
+    max-height: calc(var(--dial-limit) + var(--dial-padding));
     display: flex;
-    justify-content: space-evenly;
-    align-items: center;
+    align-items: stretch;
     gap: 10px;
     padding: 12px 16px 8px;
 }
 
 .vitals-row .deco-gauge {
-    flex: 1;
-    max-width: 21vh;
+    flex: 1 1 0;
+    min-width: 0;
+    aspect-ratio: auto;
 }
 
 .deco-cluster {
@@ -346,6 +363,7 @@ body {
 
 .display .column p {
     margin: 0;
+    height: var(--spec-row-height);
     line-height: var(--spec-row-height);
     font-size: 1.65vh;
     letter-spacing: 0.06em;
@@ -390,7 +408,8 @@ body {
 }
 
 .display_2 {
-    height: 20vh;
+    flex: 1 1 20vh;
+    min-height: 0;
     padding: max(1.6vh, 12px) 1vw 0;
     overflow: hidden;
     display: flex;
@@ -418,6 +437,7 @@ body {
 }
 
 .control2 {
+    flex: none;
     height: 22vh;
     overflow: hidden;
 }
@@ -443,9 +463,16 @@ body {
     }
 
     .container {
+        --center-width: calc(100vw - 28px);
         grid-template-columns: 1fr;
+        grid-template-rows: none;
         height: auto;
         min-height: 100vh;
+    }
+
+    /* The page scrolls here, so a low window makes the column longer, not its panels smaller. */
+    .col-center {
+        min-height: calc(100vh - 2 * var(--page-padding-y));
     }
 
     .col-left,
@@ -475,19 +502,30 @@ body {
 
     .container {
         grid-template-columns: 1fr;
+        grid-template-rows: none;
         height: auto;
         gap: 16px;
         padding: 10px;
     }
 
     .vitals-row {
+        flex: none;
         flex-wrap: wrap;
+        justify-content: space-evenly;
+        align-items: center;
+        max-height: none;
     }
 
     .vitals-row .deco-gauge {
         flex: 1 1 30%;
         min-width: 100px;
         max-width: 160px;
+        aspect-ratio: 1;
+    }
+
+    .display_2 {
+        flex: none;
+        height: 20vh;
     }
 
     .deco-cluster {

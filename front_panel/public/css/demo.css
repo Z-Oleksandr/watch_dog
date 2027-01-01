@@ -49,3 +49,10 @@
         font-size: 0.7rem;
     }
 }
+
+/* On these windows the panel fills the page, so it leaves the ribbon its own strip. */
+@media (min-width: 1101px) {
+    .container {
+        padding-bottom: 52px;
+    }
+}
