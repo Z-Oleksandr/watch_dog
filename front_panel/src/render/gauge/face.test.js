@@ -49,4 +49,32 @@ describe("drawFace", () => {
     it("words_the_numerals_like_the_readout_without_one", () => {
         expect(numerals({ formatTick: null })).toEqual(["0.0", "50.0", "100.0"]);
     });
+
+    describe("the dashes beside the label", () => {
+        const SIZE = 200;
+        const RING_RADIUS = 0.44 * SIZE;
+        const LABEL_Y = SIZE / 2 + 0.345 * SIZE;
+
+        function dashEnds(textWidth) {
+            const { lineEnds } = fakeCanvas({ textWidth });
+            const canvas = Object.assign(document.createElement("canvas"), {
+                width: SIZE,
+                height: SIZE,
+            });
+            drawFace(canvas, { ...DIAL, label: "Battery" });
+            return lineEnds.filter(([, y]) => y === LABEL_Y);
+        }
+
+        it("end_inside_the_ring", () => {
+            const ends = dashEnds(70);
+            expect(ends).toHaveLength(2);
+            for (const [x, y] of ends) {
+                expect(Math.hypot(x - SIZE / 2, y - SIZE / 2)).toBeLessThan(RING_RADIUS);
+            }
+        });
+
+        it("are_left_out_beside_a_label_that_leaves_them_no_room", () => {
+            expect(dashEnds(80)).toEqual([]);
+        });
+    });
 });
