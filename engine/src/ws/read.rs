@@ -10,13 +10,12 @@ use tokio_tungstenite::{tungstenite::protocol::Message, WebSocketStream};
 use tokio_util::sync::CancellationToken;
 
 use crate::docker_mon::send_containers::send_containers_list;
-use crate::docker_mon::stream_container::{
-    get_index_and_channel, stream_container, StreamRegistry,
-};
+use crate::docker_mon::stream_container::{get_index_and_channel, stream_container};
 use crate::logfiles::data::send_log_data;
 use crate::logfiles::list::send_log_list;
+use crate::processes::ProcessOrder;
 use crate::ws::sink::ConnectionSink;
-use crate::ws::{AppContext, IncomingMessage};
+use crate::ws::{AppContext, ClientStreams, IncomingMessage};
 
 /// Reads client requests until the peer closes, the socket fails, or the
 /// connection is cancelled.
@@ -24,7 +23,7 @@ pub async fn run(
     mut read: SplitStream<WebSocketStream<TcpStream>>,
     sink: Arc<ConnectionSink>,
     ctx: Arc<AppContext>,
-    streams: Arc<StreamRegistry>,
+    streams: Arc<ClientStreams>,
     missed_pongs: Arc<AtomicU32>,
     connection: CancellationToken,
     addr: SocketAddr,
@@ -71,7 +70,7 @@ async fn handle_text(
     text: &str,
     sink: &Arc<ConnectionSink>,
     ctx: &Arc<AppContext>,
-    streams: &Arc<StreamRegistry>,
+    streams: &Arc<ClientStreams>,
     addr: SocketAddr,
 ) {
     let incoming = match serde_json::from_str::<IncomingMessage>(text) {
@@ -125,8 +124,16 @@ async fn handle_text(
             start_container_output(incoming, sink, ctx, streams).await;
         }
         "stop_container_output" => {
-            streams.stop(incoming.message as u32).await;
+            streams.containers.stop(incoming.message as u32).await;
         }
+        "start_process_list" => match ProcessOrder::from_message(incoming.message) {
+            Some(order) => streams.processes.start(order),
+            None => warn!(
+                "Unknown process list order {} from {}",
+                incoming.message, addr
+            ),
+        },
+        "stop_process_list" => streams.processes.stop(),
         other => warn!("Unknown message type {:?} from {}", other, addr),
     }
 }
@@ -135,7 +142,7 @@ async fn start_container_output(
     incoming: IncomingMessage,
     sink: &Arc<ConnectionSink>,
     ctx: &Arc<AppContext>,
-    streams: &Arc<StreamRegistry>,
+    streams: &Arc<ClientStreams>,
 ) {
     let encoded = incoming.message.to_string();
     let (container_index, channel) = match get_index_and_channel(&encoded) {
@@ -149,17 +156,17 @@ async fn start_container_output(
         }
     };
 
-    let token = match streams.start(channel).await {
+    let token = match streams.containers.start(channel).await {
         Some(token) => token,
         None => return,
     };
 
     let sink = Arc::clone(sink);
     let docker = Arc::clone(&ctx.docker);
-    let streams = Arc::clone(streams);
+    let containers = Arc::clone(&streams.containers);
 
     ctx.tracker.spawn(async move {
         stream_container(sink, docker, container_index, channel, token).await;
-        streams.forget(channel).await;
+        containers.forget(channel).await;
     });
 }

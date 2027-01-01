@@ -96,6 +96,28 @@ pub const MAX_LOGGED_HEADER_CHARS: usize = 200;
 /// line is forwarded in pieces rather than held without limit.
 pub const MAX_CONTAINER_LINE_BYTES: usize = 16 * 1024;
 
+/// How often the process list is read while a client shows it. Walking about
+/// 1100 processes costs 25 ms of CPU time, so this keeps the engine below 1 %
+/// of one core and leaves the reader time to follow the rows.
+pub const PROCESS_INTERVAL: Duration = Duration::from_secs(3);
+
+/// Pauses after each read that comes before the first process list. The last
+/// one is the interval the first CPU readings are measured over.
+pub const PROCESS_WARM_UP_DELAYS: [Duration; 2] =
+    [Duration::from_millis(250), Duration::from_secs(1)];
+
+/// Reads of a process before its CPU usage is real. `sysinfo` needs one to
+/// create the entry and, on macOS and for a program that has just started on
+/// Linux, a second one to store the times it compares against.
+pub const PROCESS_READS_BEFORE_CPU: u32 = PROCESS_WARM_UP_DELAYS.len() as u32 + 1;
+
+/// Processes per list: enough to scroll through on the panel, about 3 KB.
+pub const PROCESS_LIST_ROWS: usize = 40;
+
+/// Longest process name sent to a client. The panel cuts names at the width of
+/// its column, so this only bounds the frame.
+pub const MAX_PROCESS_NAME_CHARS: usize = 64;
+
 /// How long shutdown waits for connection tasks to finish before giving up.
 pub const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
 

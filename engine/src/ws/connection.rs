@@ -18,12 +18,12 @@ use tokio_tungstenite::{accept_hdr_async_with_config, WebSocketStream};
 use tokio_util::sync::CancellationToken;
 
 use crate::config;
-use crate::docker_mon::stream_container::StreamRegistry;
 use crate::sampler::StatsReceiver;
 use crate::ws::origin::OriginPolicy;
+use crate::ws::process_stream;
 use crate::ws::read;
 use crate::ws::sink::ConnectionSink;
-use crate::ws::AppContext;
+use crate::ws::{AppContext, ClientStreams};
 
 /// Serves one browser: static payloads first, then the shared stats stream.
 pub async fn handle(raw_stream: TcpStream, addr: SocketAddr, ctx: Arc<AppContext>) {
@@ -51,7 +51,7 @@ pub async fn handle(raw_stream: TcpStream, addr: SocketAddr, ctx: Arc<AppContext
     let (write, read_half) = ws_stream.split();
     let sink = Arc::new(ConnectionSink::new(addr, write));
     let connection = ctx.shutdown.child_token();
-    let streams = Arc::new(StreamRegistry::new());
+    let streams = Arc::new(ClientStreams::new());
     let missed_pongs = Arc::new(AtomicU32::new(0));
 
     // Subscribing before the static payloads go out means the sampler is
@@ -74,6 +74,13 @@ pub async fn handle(raw_stream: TcpStream, addr: SocketAddr, ctx: Arc<AppContext
         Arc::clone(&missed_pongs),
         connection.clone(),
         addr,
+    ));
+
+    ctx.tracker.spawn(process_stream::run(
+        Arc::clone(&sink),
+        Arc::clone(&ctx.processes),
+        streams.processes.watch(),
+        connection.clone(),
     ));
 
     serve(&ctx, &sink, receiver, &connection, addr).await;
@@ -265,7 +272,7 @@ mod tests {
     use std::collections::HashSet;
 
     use futures::SinkExt;
-    use serde_json::Value;
+    use serde_json::{json, Value};
     use sysinfo::Components;
     use tokio::io::AsyncReadExt;
     use tokio::net::TcpListener;
@@ -282,6 +289,8 @@ mod tests {
     use crate::docker_mon::DockerMonitor;
     use crate::logfiles;
     use crate::logfiles::recorder::Recorder;
+    use crate::processes::tests::sample;
+    use crate::processes::{ProcessFeed, ProcessFrames};
     use crate::system_info::SystemInfoTemplate;
     use crate::temperatures::init_temp_sensors;
     use crate::topology::Topology;
@@ -306,6 +315,7 @@ mod tests {
     struct TestEngine {
         addr: SocketAddr,
         shutdown: CancellationToken,
+        processes: Arc<ProcessFeed>,
     }
 
     impl TestEngine {
@@ -313,6 +323,7 @@ mod tests {
             let docker = DockerMonitor::unavailable();
             let (stats, _) = broadcast::channel(config::BROADCAST_CAPACITY);
             let shutdown = CancellationToken::new();
+            let processes = Arc::new(ProcessFeed::new());
             let ctx = Arc::new(AppContext {
                 topology: Arc::new(Topology {
                     disk_names: HashSet::new(),
@@ -325,6 +336,7 @@ mod tests {
                 info_template: Arc::new(SystemInfoTemplate::probe(docker.version())),
                 docker: Arc::new(docker),
                 stats,
+                processes: Arc::clone(&processes),
                 log_index: logfiles::new_log_index(),
                 recorder: Arc::new(Recorder::new()),
                 tracker: TaskTracker::new(),
@@ -344,7 +356,11 @@ mod tests {
                 }
             });
 
-            Self { addr, shutdown }
+            Self {
+                addr,
+                shutdown,
+                processes,
+            }
         }
 
         /// Returns `None` when the engine refuses the client.
@@ -381,16 +397,42 @@ mod tests {
             next_data_type(&mut client).await;
             client
         }
+
+        fn publish_process(&self, pid: u32) {
+            let frames = ProcessFrames::build(&[sample(pid, Some(1.0), Some(1))])
+                .expect("the sample serializes");
+            self.processes.publish(frames);
+        }
+
+        async fn wait_for_process_subscription(&self, expected: bool) {
+            within_patience("the process subscription to change", async {
+                while self.processes.has_subscribers() != expected {
+                    tokio::time::sleep(Duration::from_millis(2)).await;
+                }
+            })
+            .await;
+        }
     }
 
-    async fn next_data_type(client: &mut Client) -> u64 {
+    async fn request(client: &mut Client, name: &str, message: u64) {
+        let request = format!(r#"{{"type":"{name}","message":{message}}}"#);
+        client
+            .send(Message::text(request))
+            .await
+            .expect("the request is sent");
+    }
+
+    async fn next_payload(client: &mut Client) -> Value {
         let message = within_patience("a message", client.next())
             .await
             .expect("the connection is open")
             .expect("the message is readable");
         let text = message.into_text().expect("the engine sends text");
-        let payload: Value = serde_json::from_str(&text).expect("the engine sends JSON");
-        payload["data_type"]
+        serde_json::from_str(&text).expect("the engine sends JSON")
+    }
+
+    async fn next_data_type(client: &mut Client) -> u64 {
+        next_payload(client).await["data_type"]
             .as_u64()
             .expect("every message has a numeric data_type")
     }
@@ -542,5 +584,74 @@ mod tests {
             panic!("expected a close frame with a code, got {:?}", message);
         };
         assert_eq!(frame.code, CloseCode::Away);
+    }
+
+    #[tokio::test]
+    async fn a_started_process_list_is_sent_in_the_requested_order() {
+        let engine = TestEngine::start().await;
+        let mut client = engine.connect().await;
+        request(&mut client, "start_process_list", 1).await;
+        engine.wait_for_process_subscription(true).await;
+        engine.publish_process(7);
+        let list = next_payload(&mut client).await;
+        assert_eq!(
+            (&list["data_type"], &list["order"]),
+            (&json!(6), &json!("ram"))
+        );
+    }
+
+    #[tokio::test]
+    async fn changing_the_order_resends_the_stored_list() {
+        let engine = TestEngine::start().await;
+        let mut client = engine.connect().await;
+        request(&mut client, "start_process_list", 0).await;
+        engine.wait_for_process_subscription(true).await;
+        engine.publish_process(7);
+        next_payload(&mut client).await;
+        request(&mut client, "start_process_list", 1).await;
+        assert_eq!(next_payload(&mut client).await["order"], "ram");
+    }
+
+    #[tokio::test]
+    async fn stopping_the_process_list_ends_the_subscription() {
+        let engine = TestEngine::start().await;
+        let mut client = engine.connect().await;
+        request(&mut client, "start_process_list", 0).await;
+        engine.wait_for_process_subscription(true).await;
+        request(&mut client, "stop_process_list", 0).await;
+        engine.wait_for_process_subscription(false).await;
+    }
+
+    #[tokio::test]
+    async fn a_closed_connection_ends_its_process_subscription() {
+        let engine = TestEngine::start().await;
+        let mut client = engine.connect().await;
+        request(&mut client, "start_process_list", 0).await;
+        engine.wait_for_process_subscription(true).await;
+        drop(client);
+        engine.wait_for_process_subscription(false).await;
+    }
+
+    #[tokio::test]
+    async fn an_unknown_process_order_is_ignored() {
+        let engine = TestEngine::start().await;
+        let mut client = engine.connect().await;
+        request(&mut client, "start_process_list", 2).await;
+        request(&mut client, "get_containers", 0).await;
+        assert_eq!(next_data_type(&mut client).await, 5);
+        assert!(!engine.processes.has_subscribers());
+    }
+
+    #[tokio::test]
+    async fn a_client_that_did_not_ask_gets_no_process_list() {
+        let engine = TestEngine::start().await;
+        let mut asking = engine.connect().await;
+        let mut silent = engine.connect().await;
+        request(&mut asking, "start_process_list", 0).await;
+        engine.wait_for_process_subscription(true).await;
+        engine.publish_process(7);
+        next_payload(&mut asking).await;
+        request(&mut silent, "get_containers", 0).await;
+        assert_eq!(next_data_type(&mut silent).await, 5);
     }
 }
