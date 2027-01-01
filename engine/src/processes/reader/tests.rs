@@ -34,6 +34,12 @@ fn kernel_threads_and_ordinary_processes_are_listed() {
 }
 
 #[test]
+fn only_process_0_of_windows_is_idle_time() {
+    assert_eq!(is_idle_time(0), cfg!(windows));
+    assert!(!is_idle_time(4));
+}
+
+#[test]
 fn cpu_is_unknown_until_enough_reads() {
     let sample = to_sample(raw(), ENOUGH_READS - 1);
     assert_eq!(sample.cpu, None);

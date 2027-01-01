@@ -70,6 +70,7 @@ impl ReadProcesses for SystemReader {
             .processes()
             .values()
             .filter(|process| is_process(process.thread_kind()))
+            .filter(|process| !is_idle_time(process.pid().as_u32()))
             .map(RawProcess::from);
         let mut samples = self.sightings.count(processes);
         update_listed_names(&mut samples, current_name);
@@ -129,6 +130,11 @@ fn update_listed_names(
 /// own. Kernel threads stay in the list, since a busy one is worth seeing.
 fn is_process(thread_kind: Option<ThreadKind>) -> bool {
     thread_kind != Some(ThreadKind::Userland)
+}
+
+/// Windows lists the unused time of its cores as process 0.
+fn is_idle_time(pid: u32) -> bool {
+    cfg!(windows) && pid == 0
 }
 
 fn next_sighting(previous: Option<&Sighting>, start_time: u64) -> Sighting {
