@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use sysinfo::{Process, ProcessRefreshKind, ProcessesToUpdate, System, ThreadKind};
 
+use super::memory::used_bytes;
 use super::ProcessSample;
 use crate::config;
 
@@ -80,7 +81,7 @@ impl From<&Process> for RawProcess {
             pid: process.pid().as_u32(),
             name: process.name().to_string_lossy().into_owned(),
             cpu: process.cpu_usage(),
-            memory: process.memory(),
+            memory: used_bytes(process),
             start_time: process.start_time(),
             run_time: process.run_time(),
         }

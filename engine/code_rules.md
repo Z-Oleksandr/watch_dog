@@ -349,7 +349,7 @@ Units are part of the wire contract and are consistent per field:
 | `battery.percent` | percent of full charge |
 | `uptime` | seconds |
 | `processes[].cpu` | percent of one core (200 = two full cores), `null` when unknown |
-| `processes[].ram` | MB (10⁶ bytes), `null` when unknown |
+| `processes[].ram` | MB (10⁶ bytes), `null` when unknown. Resident memory on Linux, working set on Windows, memory footprint on macOS (the value Activity Monitor shows) |
 | `processes[].run_time` | seconds, `null` when unknown |
 
 **Rules:**

@@ -20,5 +20,8 @@ which = "8.0.6"
 bollard = "0.22.0"
 tokio-util = { version = "0.7.15", features = ["rt"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+libproc = "0.15.0"
+
 [dev-dependencies]
 tokio = { version = "1", features = ["test-util"] }

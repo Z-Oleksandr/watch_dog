@@ -3,6 +3,7 @@ use std::sync::Arc;
 use serde::Serialize;
 use tokio::sync::{watch, Notify};
 
+mod memory;
 pub mod ranking;
 pub mod reader;
 pub mod sampler;
@@ -37,7 +38,7 @@ pub struct ProcessSample {
     pub name: String,
     /// Percent of one core, so a process using two full cores shows 200.
     pub cpu: Option<f32>,
-    /// MB (10⁶ bytes).
+    /// MB (10⁶ bytes), see `memory::used_bytes` for what is counted.
     pub ram: Option<u64>,
     /// Seconds since the process started.
     pub run_time: Option<u64>,
