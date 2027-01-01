@@ -1,4 +1,7 @@
+/* A container window: header and log in a column, so that the log takes exactly the height left. */
 .portal {
+    display: flex;
+    flex-direction: column;
     width: 30vw;
     height: 40vh;
     max-height: 400px;
@@ -12,6 +15,11 @@
     left: 100px;
     box-shadow: 0 8px 22px rgba(0, 0, 0, 0.55);
     z-index: var(--z-portal);
+    /*
+     * The reduced-motion rule in deco.css gives everything a tiny transition,
+     * with which a size read right after a change would still be the old one.
+     */
+    transition-property: none;
 }
 
 .portal.portalMin {
@@ -21,46 +29,46 @@
     top: auto;
     bottom: 4px;
     left: 4px;
-    cursor: pointer;
+}
+
+.portal.portalMin .log-container {
+    display: none;
 }
 
 .portal-header {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 5px;
     background: linear-gradient(180deg, #26221a, #14120c);
     border-bottom: 1px solid var(--brass-dark);
-    padding: 3px;
+    padding: 3px 5px;
     cursor: grab;
+    -webkit-user-select: none;
     user-select: none;
     touch-action: none;
 }
 
+.portal.portalMin .portal-header {
+    flex: 1;
+}
+
 .portal-header p {
+    flex: 1;
+    min-width: 0;
     margin: 0;
-    padding: 5px;
+    padding: 5px 3px;
     color: var(--brass-light);
     letter-spacing: 0.12em;
-}
-
-.portal-body {
-    padding: 5px;
-}
-
-.portal.portalMin p {
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    max-width: 188px;
-    margin: 0;
-    padding: 0;
-    line-height: 40px;
 }
 
 .portal-controls {
-    position: absolute;
-    top: 5px;
-    right: 5px;
+    flex: none;
     display: flex;
     gap: 5px;
-    cursor: pointer;
 }
 
 .portal-btn {
@@ -88,15 +96,45 @@
 }
 
 .log-container {
-    overflow-y: auto;
-    max-height: 300px;
+    flex: 1;
+    min-height: 0;
+    margin: 5px;
+    /* Lines report their place relative to the log. */
+    position: relative;
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+    /* LogView keeps the reading place itself. */
+    overflow-anchor: none;
     font-family: monospace;
+    font-size: 13px;
+    line-height: 1.2;
     white-space: pre-wrap;
+    overflow-wrap: anywhere;
     color: var(--cream);
-    scrollbar-width: none;
-    -ms-overflow-style: none;
+}
+
+.log-container:focus-visible {
+    outline-offset: 0;
 }
 
 .log-container::-webkit-scrollbar {
-    display: none;
+    width: 10px;
+}
+
+.log-container::-webkit-scrollbar-track {
+    background: var(--lacquer);
+}
+
+.log-container::-webkit-scrollbar-thumb {
+    background: var(--brass-dark);
+    border: 2px solid var(--lacquer);
+    border-radius: 5px;
+}
+
+/* The standard properties would switch the rules above off where both are known. */
+@supports not selector(::-webkit-scrollbar) {
+    .log-container {
+        scrollbar-width: thin;
+        scrollbar-color: var(--brass-dark) var(--lacquer);
+    }
 }

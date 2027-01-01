@@ -1,7 +1,5 @@
 import { formatLogTimestamp, stripAnsi } from "../../util/format.js";
-
-/** Lines kept per portal; older ones are dropped from the DOM. */
-export const MAX_PORTAL_LINES = 500;
+import { LogView } from "./log_view.js";
 
 const MINIMIZED_STEP_PX = 250;
 const MINIMIZED_OFFSET_PX = 2;
@@ -18,7 +16,7 @@ export class ContainerOutputPortal {
     #dragOffset = [0, 0];
     #position = [100, 100];
     #hidden = false;
-    #lineCount = 0;
+    #log;
 
     /**
      * @param {number} channel
@@ -38,30 +36,20 @@ export class ContainerOutputPortal {
         this.root.setAttribute("role", "dialog");
         this.root.setAttribute("aria-label", `Output of ${name}`);
 
-        const content = document.createElement("div");
         this.header = document.createElement("div");
         this.header.className = "portal-header";
         const title = document.createElement("p");
         title.textContent = name;
-        this.header.appendChild(title);
-
-        this.body = document.createElement("div");
-        this.body.className = "portal-body";
-        this.logContainer = document.createElement("div");
-        this.logContainer.className = "log-container";
-        this.logContainer.setAttribute("role", "log");
-        this.body.appendChild(this.logContainer);
-
-        content.append(this.header, this.body);
-        this.root.appendChild(content);
-
+        title.title = name;
         const controls = document.createElement("div");
         controls.className = "portal-controls";
         this.minButton = this.#button("_", "Minimize");
         this.closeButton = this.#button("X", "Close");
         controls.append(this.minButton, this.closeButton);
-        this.root.appendChild(controls);
+        this.header.append(title, controls);
 
+        this.#log = new LogView(`Log lines of ${name}`);
+        this.root.append(this.header, this.#log.element);
         document.body.appendChild(this.root);
 
         const { signal } = this.#abort;
@@ -78,33 +66,25 @@ export class ContainerOutputPortal {
     }
 
     get lineCount() {
-        return this.#lineCount;
+        return this.#log.lineCount;
     }
 
     /** Appends a raw engine log line, formatted as `[time] => message`. */
     addLine(rawLine) {
         const [rawTimestamp, ...rest] = rawLine.split(" ");
         const message = stripAnsi(rest.join(" "));
-        const line = document.createElement("div");
-        line.textContent = `[${formatLogTimestamp(rawTimestamp)}] => ${message}`;
-        this.logContainer.appendChild(line);
-        this.#lineCount += 1;
-        while (this.#lineCount > MAX_PORTAL_LINES && this.logContainer.firstChild) {
-            this.logContainer.removeChild(this.logContainer.firstChild);
-            this.#lineCount -= 1;
-        }
-        this.logContainer.scrollTop = this.logContainer.scrollHeight;
+        this.#log.add(`[${formatLogTimestamp(rawTimestamp)}] => ${message}`);
     }
 
     /** @param {number} slot  Position among minimized portals. */
     minimize(slot) {
         this.#hidden = true;
+        this.#log.conceal();
         this.root.classList.add("portalMin");
         this.root.style.left = "";
         this.root.style.top = "";
         this.root.style.transform = `translateX(${slot * MINIMIZED_STEP_PX + MINIMIZED_OFFSET_PX}px)`;
         this.header.style.cursor = "default";
-        this.body.style.display = "none";
         this.minButton.setAttribute("aria-label", "Restore");
     }
 
@@ -121,12 +101,13 @@ export class ContainerOutputPortal {
         this.root.style.left = `${this.#position[0]}px`;
         this.root.style.top = `${this.#position[1]}px`;
         this.header.style.cursor = "grab";
-        this.body.style.display = "flex";
         this.minButton.setAttribute("aria-label", "Minimize");
+        this.#log.reveal();
     }
 
     destroy() {
         this.#abort.abort();
+        this.#log.destroy();
         this.root.remove();
     }
 
@@ -148,7 +129,7 @@ export class ContainerOutputPortal {
     }
 
     #onPointerDown(event) {
-        if (this.#hidden || event.button !== 0) {
+        if (this.#hidden || event.button !== 0 || event.target.closest("button")) {
             return;
         }
         this.#dragging = true;

@@ -11,3 +11,8 @@ export function prefersReducedMotion() {
 export function isDocumentHidden() {
     return Boolean(globalThis.document && document.visibilityState === "hidden");
 }
+
+/** Whether a pointer event comes with the main mouse button, a finger or a pen pressed. */
+export function isMainButtonDown(event) {
+    return (event.buttons & 1) !== 0;
+}
