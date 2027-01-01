@@ -26,6 +26,17 @@ export const REQUEST_TYPE = Object.freeze({
     STOP_CONTAINER_OUTPUT: "stop_container_output",
 });
 
+/** Fields of a system info frame in wire order, which is also the display order. */
+export const SYSTEM_INFO_FIELDS = Object.freeze([
+    "system_name",
+    "kernel_version",
+    "cpu_arch",
+    "os_version",
+    "host_name",
+    "uptime",
+    "docker",
+]);
+
 const REQUEST_TYPES = new Set(Object.values(REQUEST_TYPE));
 
 /** The engine encodes `message` as u64; this is the largest exactly representable value here. */

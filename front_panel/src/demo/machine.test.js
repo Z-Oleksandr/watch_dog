@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { DATA_TYPE, validateFrame } from "../protocol/messages.js";
+import { DATA_TYPE, SYSTEM_INFO_FIELDS, validateFrame } from "../protocol/messages.js";
 import { CPU, DISKS, RAM, TEMP_SENSORS } from "./config.js";
 import { SimulatedMachine } from "./machine.js";
 import { Random } from "./random.js";
@@ -36,6 +36,11 @@ describe("SimulatedMachine", () => {
             "docker",
         ]);
         expect(validateFrame(info).ok).toBe(true);
+    });
+
+    it("sends_exactly_the_system_info_fields_the_panel_reserves_rows_for", () => {
+        const { data_type: _type, ...fields } = new SimulatedMachine(new Random(1)).systemInfo();
+        expect(Object.keys(fields)).toEqual(SYSTEM_INFO_FIELDS);
     });
 
     it("produces_only_stats_frames_the_panel_accepts", () => {

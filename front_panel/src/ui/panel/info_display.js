@@ -1,10 +1,35 @@
+import { SYSTEM_INFO_FIELDS } from "../../protocol/messages.js";
 import { formatSecondsToTime } from "../../util/format.js";
 
-const FIRST_COLUMN_ROWS = 5;
+const COLUMN_COUNT = 2;
+
+/**
+ * The fields that get a row. The architecture is written after the system
+ * name, so it has a row of its own only when there is no name to join.
+ * @param {ReadonlyArray<string>} fields
+ */
+function shownFields(fields) {
+    const joinsArchitecture = fields.includes("system_name");
+    return fields.filter(
+        (field) => field !== "data_type" && !(field === "cpu_arch" && joinsArchitecture)
+    );
+}
+
+/** @param {object} data  A validated system info frame. */
+function fieldText(data, field) {
+    if (field === "uptime") {
+        return formatSecondsToTime(data.uptime);
+    }
+    if (field === "system_name" && data.cpu_arch) {
+        return `${data.system_name} (${data.cpu_arch})`;
+    }
+    return String(data[field]);
+}
 
 /**
  * The "specifications" plaque: a greeting until the boot reveal, then the
- * engine's system info laid out in two columns in wire order.
+ * engine's system info in two columns as even as possible, in wire order. Its
+ * height follows from the number of rows, which is known before the data is.
  */
 export class InfoDisplay {
     #root;
@@ -17,6 +42,7 @@ export class InfoDisplay {
     /** @param {HTMLElement} root */
     constructor(root) {
         this.#root = root;
+        this.#reserveRows(shownFields(SYSTEM_INFO_FIELDS).length);
         this.showGreeting();
     }
 
@@ -63,8 +89,8 @@ export class InfoDisplay {
     }
 
     #render(data) {
-        const entries = Object.entries(data).filter(([key]) => key !== "data_type");
-        const key = JSON.stringify(entries.filter(([k]) => k !== "uptime"));
+        const fields = shownFields(Object.keys(data));
+        const key = JSON.stringify({ ...data, uptime: null });
         if (key === this.#renderedKey) {
             const uptime = data.uptime;
             if (typeof uptime === "number") {
@@ -81,27 +107,38 @@ export class InfoDisplay {
         this.#root.querySelectorAll(".column").forEach((el) => el.remove());
         this.#uptimeNode = null;
 
-        const column1 = document.createElement("div");
-        const column2 = document.createElement("div");
-        column1.className = "column";
-        column2.className = "column";
-        column2.id = "column2";
+        const rows = this.#reserveRows(fields.length);
+        const columns = Array.from({ length: COLUMN_COUNT }, () => {
+            const column = document.createElement("div");
+            column.className = "column";
+            return column;
+        });
 
-        entries.forEach(([field, value], index) => {
+        fields.forEach((field, index) => {
             const text = document.createElement("p");
             const label = document.createElement("span");
             label.className = "spec-key";
             label.textContent = field.replaceAll("_", " ");
-            const valueNode = document.createTextNode(
-                field === "uptime" ? formatSecondsToTime(value) : String(value)
-            );
+            const valueNode = document.createTextNode(fieldText(data, field));
             text.append(label, valueNode);
             if (field === "uptime") {
                 this.#uptimeNode = valueNode;
             }
-            (index < FIRST_COLUMN_ROWS ? column1 : column2).appendChild(text);
+            columns[Math.floor(index / rows)].appendChild(text);
         });
 
-        this.#root.append(column1, column2);
+        this.#root.append(...columns);
+    }
+
+    /**
+     * Sizes the plaque for `itemCount` fields through the custom properties
+     * its stylesheet computes the height from.
+     * @returns {number} rows per column
+     */
+    #reserveRows(itemCount) {
+        const rows = Math.max(1, Math.ceil(itemCount / COLUMN_COUNT));
+        this.#root.style.setProperty("--spec-rows", String(rows));
+        this.#root.style.setProperty("--spec-items", String(itemCount));
+        return rows;
     }
 }

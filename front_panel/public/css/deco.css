@@ -37,6 +37,8 @@
     --grid: #2a2a2e;
     --font-display: "Limelight", "Josefin Sans", sans-serif;
     --font-body: "Josefin Sans", sans-serif;
+    /* Height of a plaque's title tab plus a gap, for content that starts below it. */
+    --plaque-clearance: 20px;
     --z-cover: 2;
     --z-plaque: 3;
     --z-chart: 20;
@@ -304,10 +306,20 @@ body {
 /* ---------- displays ---------- */
 
 .display {
-    height: 20vh;
+    /* Counts for the usual fields, so that the height is right before the script sets them. */
+    --spec-rows: 3;
+    --spec-items: 6;
+    --spec-row-height: 2.9vh;
+    --spec-padding-top: max(1.6vh, var(--plaque-clearance));
+    --spec-padding-bottom: 0.8vh;
+    --spec-lines: var(--spec-rows);
+    flex: none;
+    height: calc(
+        var(--spec-lines) * var(--spec-row-height) + var(--spec-padding-top) +
+            var(--spec-padding-bottom)
+    );
     display: flex;
-    flex-wrap: wrap;
-    padding: 1.6vh 1.2vw 0.8vh;
+    padding: var(--spec-padding-top) 1.2vw var(--spec-padding-bottom);
     overflow: hidden;
 }
 
@@ -320,7 +332,8 @@ body {
 }
 
 .display .column p {
-    margin: 0.62vh 0;
+    margin: 0;
+    line-height: var(--spec-row-height);
     font-size: 1.65vh;
     letter-spacing: 0.06em;
     color: var(--cream);
@@ -451,17 +464,18 @@ body {
         grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
     }
 
-    .display,
     .display_2 {
         height: auto;
         min-height: 14vh;
     }
 
     .display {
+        --spec-lines: var(--spec-items);
         flex-direction: column;
     }
 
     .display .column {
+        flex: none;
         max-width: 100%;
     }
 
