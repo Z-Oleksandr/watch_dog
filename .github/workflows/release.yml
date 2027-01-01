@@ -83,7 +83,9 @@ jobs:
       # otherwise only look for in the Command Line Tools.
       - name: Locate the macOS SDK
         if: runner.os == 'macOS'
-        run: echo "SDKROOT=$(xcrun --show-sdk-path)" >> "$GITHUB_ENV"
+        run: |
+          sdk="$(xcrun --show-sdk-path)"
+          echo "SDKROOT=$sdk" >> "$GITHUB_ENV"
 
       - name: Build release binary
         run: cargo build --release --locked
