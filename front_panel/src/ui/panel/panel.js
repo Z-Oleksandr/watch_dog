@@ -147,6 +147,7 @@ export class Panel {
                           format: round,
                       },
             members: diskMembers,
+            stacked: true,
         });
     }
 

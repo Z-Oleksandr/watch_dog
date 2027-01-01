@@ -24,12 +24,13 @@ function writeExpanded(id, expanded) {
 /**
  * A summary gauge plus an expandable grid of member gauges (one per CPU
  * group, sensor group or disk). Expansion state persists per cluster id.
+ * `stacked` puts the members in one column, sized from the summary gauge.
  */
 export class GaugeCluster {
     #abort = new AbortController();
     #expandTimer = null;
 
-    constructor(container, { id, title, summary, members, collapsed = true }) {
+    constructor(container, { id, title, summary, members, collapsed = true, stacked = false }) {
         this.id = id;
         this.memberOpts = members;
         this.aggregate = summary.aggregate || "avg";
@@ -39,6 +40,7 @@ export class GaugeCluster {
 
         this.root = document.createElement("section");
         this.root.className = "deco-cluster";
+        this.root.classList.toggle("deco-cluster--stacked", stacked);
         container.appendChild(this.root);
 
         const single = members.length <= 1;

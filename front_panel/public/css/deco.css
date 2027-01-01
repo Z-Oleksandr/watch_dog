@@ -193,6 +193,7 @@ body {
 }
 
 .deco-cluster {
+    --summary-size: min(100%, 26vh);
     display: flex;
     flex-direction: column;
     width: 100%;
@@ -254,7 +255,7 @@ body {
 }
 
 .cluster-summary {
-    width: min(100%, 26vh);
+    width: var(--summary-size);
     margin: 0 auto;
 }
 
@@ -301,6 +302,18 @@ body {
     grid-template-columns: repeat(auto-fit, minmax(11vh, 1fr));
     gap: 4px;
     padding: 2px;
+}
+
+/* Members of a stacked cluster are sized from its summary gauge, so they stay smaller. */
+.deco-cluster--stacked .cluster-members-inner {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+}
+
+.deco-cluster--stacked .cluster-member {
+    flex: none;
+    width: calc(0.8 * var(--summary-size));
 }
 
 /* ---------- displays ---------- */
@@ -404,6 +417,13 @@ body {
 
 /* ---------- breakpoints ---------- */
 
+@media only screen and (max-width: 1100px) {
+    .deco-cluster--stacked .cluster-members-inner {
+        flex-flow: row wrap;
+        justify-content: center;
+    }
+}
+
 @media only screen and (min-width: 768px) and (max-width: 1100px) {
     body {
         overflow-y: auto;
@@ -429,12 +449,13 @@ body {
         min-width: 0;
     }
 
-    .cluster-summary {
-        width: min(100%, 22vh);
+    .deco-cluster {
+        --summary-size: min(100%, 22vh);
     }
 }
 
-@media only screen and (max-width: 768px) {
+/* The fraction covers zoomed pages, whose width can lie between two whole pixels. */
+@media only screen and (max-width: 767.98px) {
     body {
         overflow-y: auto;
     }
@@ -456,8 +477,8 @@ body {
         max-width: 160px;
     }
 
-    .cluster-summary {
-        width: min(100%, 200px);
+    .deco-cluster {
+        --summary-size: min(100%, 200px);
     }
 
     .cluster-members-inner {
