@@ -8,6 +8,7 @@ import { createStores } from "../src/state/stores.js";
 import { StreamRegistry } from "../src/state/streams.js";
 import { STATE } from "../src/transport/socket.js";
 import { Display } from "../src/ui/display/display.js";
+import { ProcessTable } from "../src/ui/display/process_table.js";
 
 const ROWS = 30;
 
@@ -62,6 +63,7 @@ export function createFakePanel() {
     const ctx = {
         transport,
         display,
+        processTable: new ProcessTable(root, display.fontSize),
         stores: createStores(),
         streams: new StreamRegistry(),
         portals: { show: vi.fn() },

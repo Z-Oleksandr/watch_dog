@@ -2,8 +2,10 @@
  * Wheel and touch scrolling over the teleprinter. Returns a disposer.
  * @param {HTMLElement} root
  * @param {import("./display.js").Display} display
+ * @param {{ isActive?: () => boolean }} [options]  Whether the lines are shown. While
+ *   something else is, the browser scrolls as usual.
  */
-export function attachDisplayScroll(root, display) {
+export function attachDisplayScroll(root, display, { isActive = () => true } = {}) {
     const abort = new AbortController();
     const { signal } = abort;
     const lineHeight = parseInt(display.fontSize, 10) * 2;
@@ -24,6 +26,7 @@ export function attachDisplayScroll(root, display) {
     root.addEventListener(
         "wheel",
         (event) => {
+            if (!isActive()) return;
             event.preventDefault();
             wheelOffset += event.deltaY;
             const lines = Math.trunc(wheelOffset / lineHeight);
@@ -47,6 +50,7 @@ export function attachDisplayScroll(root, display) {
     root.addEventListener(
         "touchmove",
         (event) => {
+            if (!isActive()) return;
             event.preventDefault();
             const y = event.touches[0].clientY;
             touchOffset += touchStartY - y;

@@ -2,7 +2,9 @@ import { Activity } from "./activity.js";
 import { spawnChart, showLatestChart } from "./chart_picker.js";
 import { startContainerStdout } from "./docker_stream.js";
 import { startLogger } from "./logging.js";
+import { showProcessList } from "./process_list.js";
 import { resetConnection } from "./reconnect.js";
+import { STATE } from "../transport/socket.js";
 
 /** Pause before a sub-menu starts, so the display finishes its line first. */
 const FEATURE_START_DELAY_MS = 1000;
@@ -13,7 +15,7 @@ const FEATURE_START_DELAY_MS = 1000;
  * @param {import("./context.js").PanelContext} ctx
  */
 export function installMenu(ctx) {
-    const { display, controls, panel } = ctx;
+    const { display, controls, panel, transport } = ctx;
     const [button0, button1, button2] = controls.buttons;
     const [functionsToggle, extButtonsToggle, netTestToggle] = controls.toggles;
 
@@ -41,6 +43,17 @@ export function installMenu(ctx) {
         }, FEATURE_START_DELAY_MS);
     }
 
+    function startProcessList() {
+        if (transport.state !== STATE.OPEN) {
+            display.writeLine("No process list: no connection to engine");
+            return;
+        }
+        showProcessList(ctx, activity.begin(), () => {
+            activity.end();
+            assignFunctionButtons();
+        });
+    }
+
     function enableExtraFunctions() {
         display.writeLine("Enable extra functions");
         assignFunctionButtons();
@@ -58,7 +71,7 @@ export function installMenu(ctx) {
                 ),
             "docker log"
         );
-        button2.assign(() => display.writeLine("Nothing here for now."), "button 2");
+        button2.assign(startProcessList, "processes");
     }
 
     function assignExtButtons() {

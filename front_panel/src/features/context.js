@@ -7,6 +7,7 @@ import { withTimeout } from "../util/timing.js";
  * @property {import("../state/streams.js").StreamRegistry} streams
  * @property {import("../ui/portals/portal_manager.js").PortalManager} portals
  * @property {import("../ui/display/display.js").Display} display
+ * @property {import("../ui/display/process_table.js").ProcessTable} processTable
  * @property {import("../ui/panel/panel.js").Panel} panel
  * @property {import("../render/controls/controls.js").ControlPanel & { resetButtons(): void }} controls
  * @property {(type: string, message: number, store: object, timeoutMs: number) => Promise<object>} request

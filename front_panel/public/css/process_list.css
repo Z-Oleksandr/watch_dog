@@ -1,0 +1,174 @@
+/*
+ * The live process list, which takes the place of the teleprinter's rows. It has
+ * their font size, but never less than 12px: on a phone theirs is too small to
+ * compare numbers.
+ */
+
+.display_2--processes .display2Row {
+    display: none;
+}
+
+.process-list {
+    --process-cell-padding: 8px;
+    --process-dim: color-mix(in srgb, var(--phosphor) 72%, transparent);
+    --process-header-line: color-mix(in srgb, var(--phosphor) 60%, transparent);
+    --process-column-line: color-mix(in srgb, var(--phosphor) 28%, transparent);
+    --process-row-line: color-mix(in srgb, var(--phosphor) 14%, transparent);
+    container-type: inline-size;
+    flex: 1;
+    min-height: 0;
+    margin-top: 6px;
+    overflow: hidden scroll;
+    overscroll-behavior: contain;
+    scroll-padding: 1.5em 0 0.5em;
+    color: var(--process-dim);
+    font-family: ui-monospace, Menlo, Consolas, "DejaVu Sans Mono", monospace;
+    font-size: max(12px, var(--teleprinter-font-size));
+    font-variant-numeric: tabular-nums;
+    line-height: 1.35;
+}
+
+.process-list[hidden] {
+    display: none;
+}
+
+.process-list:focus-visible {
+    outline-offset: -2px;
+}
+
+/* macOS hides its own scrollbar, and with it the hint that there is more. */
+.process-list::-webkit-scrollbar {
+    width: 6px;
+}
+
+.process-list::-webkit-scrollbar-thumb {
+    border-radius: 3px;
+    background: var(--process-header-line);
+}
+
+@supports not selector(::-webkit-scrollbar) {
+    .process-list {
+        scrollbar-width: thin;
+        scrollbar-color: var(--process-header-line) transparent;
+    }
+}
+
+/* Fades a row that the lower edge would cut, and ends below the last one. */
+.process-list::after {
+    content: "";
+    position: sticky;
+    bottom: 0;
+    display: block;
+    height: 0.5em;
+    background: linear-gradient(transparent, var(--charcoal));
+    pointer-events: none;
+}
+
+.process-list table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    table-layout: fixed;
+}
+
+.process-list th,
+.process-list td {
+    padding: 0 var(--process-cell-padding);
+    overflow: hidden;
+    font-weight: 500;
+    text-align: right;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.process-list th + th,
+.process-list td {
+    border-left: 1px solid var(--process-column-line);
+}
+
+.process-list thead th {
+    position: sticky;
+    top: 0;
+    border-bottom: 1px solid var(--process-header-line);
+    background: var(--charcoal);
+    text-transform: uppercase;
+}
+
+.process-list tbody tr:nth-child(3n) > * {
+    border-bottom: 1px solid var(--process-row-line);
+}
+
+.process-list .process-list__name {
+    padding-left: 3px;
+    text-align: left;
+}
+
+.process-list tbody .process-list__name,
+.process-list thead [aria-sort],
+.process-list[data-order="cpu"] .process-list__cpu,
+.process-list[data-order="ram"] .process-list__ram {
+    color: var(--phosphor);
+}
+
+.process-list [aria-sort]::after {
+    content: "";
+    display: inline-block;
+    margin-left: 0.4em;
+    border: 0.3em solid transparent;
+    border-top: 0.45em solid;
+    border-bottom: 0;
+    vertical-align: middle;
+}
+
+/* Each as wide as its longest text: 1,600.0, the sorted RAM header, 99d 23h and a PID of 7 digits. */
+.process-list__cpu,
+.process-list__run-time,
+.process-list__pid {
+    width: calc(7.5ch + 2 * var(--process-cell-padding));
+}
+
+.process-list__ram {
+    width: calc(8.5ch + 2 * var(--process-cell-padding));
+}
+
+.process-list__waiting {
+    margin: 0;
+    padding: 0 3px;
+}
+
+.process-list__status {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
+@media only screen and (max-width: 767px), only screen and (max-height: 500px) {
+    .process-list {
+        --process-cell-padding: 6px;
+        margin-top: 2px;
+    }
+}
+
+@media only screen and (max-width: 767px) {
+    .process-list__run-time,
+    .process-list__pid {
+        display: none;
+    }
+}
+
+/* The number of hidden processes matters more than the word. */
+@container (max-width: 510px) {
+    .process-list--incomplete .process-list__title {
+        display: none;
+    }
+}
+
+@container (max-width: 300px) {
+    .process-list__total {
+        display: none;
+    }
+}

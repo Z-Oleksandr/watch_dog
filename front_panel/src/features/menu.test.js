@@ -7,7 +7,7 @@ import { openChartWindow } from "../render/chart/log_chart.js";
 vi.mock("../render/chart/log_chart.js", () => ({ openChartWindow: vi.fn() }));
 
 const DEFAULT_MENU = ["get chart", "clear D2", "reset WS"];
-const FUNCTIONS_MENU = ["logging", "docker log", "button 2"];
+const FUNCTIONS_MENU = ["logging", "docker log", "processes"];
 const EXT_MENU = ["latest log", "scroll up", "scroll down"];
 const PICKER = ["+", "-", "select"];
 const DURING_A_PRESS_MS = 100;

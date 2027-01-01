@@ -15,6 +15,7 @@ export const DATA_TYPE = Object.freeze({
     LOG_LIST: 3,
     LOG_DATA: 4,
     CONTAINER_LIST: 5,
+    PROCESS_LIST: 6,
 });
 
 export const REQUEST_TYPE = Object.freeze({
@@ -24,6 +25,17 @@ export const REQUEST_TYPE = Object.freeze({
     GET_CONTAINERS: "get_containers",
     START_CONTAINER_OUTPUT: "start_container_output",
     STOP_CONTAINER_OUTPUT: "stop_container_output",
+    START_PROCESS_LIST: "start_process_list",
+    STOP_PROCESS_LIST: "stop_process_list",
+});
+
+/** What a process list is sorted by, heaviest first. */
+export const PROCESS_ORDER = Object.freeze({ CPU: "cpu", RAM: "ram" });
+
+/** The `message` of a START_PROCESS_LIST request for each order. */
+export const PROCESS_ORDER_MESSAGE = Object.freeze({
+    [PROCESS_ORDER.CPU]: 0,
+    [PROCESS_ORDER.RAM]: 1,
 });
 
 /** Fields of a system info frame in wire order, which is also the display order. */
@@ -37,6 +49,7 @@ export const SYSTEM_INFO_FIELDS = Object.freeze([
     "docker",
 ]);
 
+const PROCESS_ORDERS = new Set(Object.values(PROCESS_ORDER));
 const REQUEST_TYPES = new Set(Object.values(REQUEST_TYPE));
 
 /** The engine encodes `message` as u64; this is the largest exactly representable value here. */
@@ -71,9 +84,11 @@ export function encodeRequest(type, message) {
 
 const isNumber = (v) => typeof v === "number" && Number.isFinite(v);
 const isPositive = (v) => isNumber(v) && v > 0;
+const isCount = (v) => Number.isInteger(v) && v >= 0;
 const isString = (v) => typeof v === "string";
 const isBoolean = (v) => typeof v === "boolean";
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+const isNullableAmount = (v) => v === null || (isNumber(v) && v >= 0);
 const isNumberArray = (v) => Array.isArray(v) && v.every(isNumber);
 const isNullableNumberArray = (v) => Array.isArray(v) && v.every((n) => n === null || isNumber(n));
 const isStringMap = (v) => isObject(v) && Object.values(v).every(isString);
@@ -176,6 +191,26 @@ function validateContainerList(f) {
     return isStringMap(f.list) ? valid(f) : invalid("list");
 }
 
+/** `null` marks a value the engine could not read. */
+function isProcess(v) {
+    return (
+        isObject(v) &&
+        isCount(v.pid) &&
+        isString(v.name) &&
+        isNullableAmount(v.cpu) &&
+        isNullableAmount(v.ram) &&
+        isNullableAmount(v.run_time)
+    );
+}
+
+function validateProcessList(f) {
+    if (!PROCESS_ORDERS.has(f.order)) return invalid("order");
+    if (!isCount(f.total)) return invalid("total");
+    if (!isCount(f.unreadable)) return invalid("unreadable");
+    if (!Array.isArray(f.processes) || !f.processes.every(isProcess)) return invalid("processes");
+    return valid(f);
+}
+
 const VALIDATORS = Object.freeze({
     [DATA_TYPE.TOPOLOGY]: validateTopology,
     [DATA_TYPE.STATS]: validateStats,
@@ -183,6 +218,7 @@ const VALIDATORS = Object.freeze({
     [DATA_TYPE.LOG_LIST]: validateLogList,
     [DATA_TYPE.LOG_DATA]: validateLogData,
     [DATA_TYPE.CONTAINER_LIST]: validateContainerList,
+    [DATA_TYPE.PROCESS_LIST]: validateProcessList,
 });
 
 /** A container output line on a stream channel: `{ data_type: <channel>, log_line }`. */
