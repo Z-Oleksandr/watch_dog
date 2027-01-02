@@ -63,31 +63,74 @@ fn a_utilization_is_a_percentage() {
 fn every_client_has_an_id_of_its_own() {
     let _alone = alone();
     for accelerator in accelerators() {
-        let clients = clients(&accelerator);
-        let ids: HashSet<u64> = clients.iter().filter_map(Client::id).collect();
-        assert_eq!(ids.len(), clients.len());
+        let ids: Vec<u64> = clients(&accelerator)
+            .iter()
+            .filter_map(Client::id)
+            .collect();
+        let different: HashSet<&u64> = ids.iter().collect();
+        assert_eq!(different.len(), ids.len());
     }
 }
 
+/// Port names stay behind when a walk or an object is not released, and
+/// references to a held object add up when another handle to it is not. Objects
+/// of Core Foundation are not covered; `code_rules.md` says how to check them.
 #[test]
 fn every_reference_is_given_back() {
+    const READINGS: u32 = 500;
+    /// Far below one per reading, and enough for the threads of other tests.
+    const PORTS_OF_OTHERS: u32 = 50;
+
     let _alone = alone();
-    let accelerators_held = accelerators();
+    let held = accelerators();
+    let held_clients: Vec<Client> = held.iter().flat_map(clients).collect();
     let references = || -> Vec<u32> {
-        accelerators_held
-            .iter()
-            .map(|accelerator| IOObjectGetUserRetainCount(accelerator.0 .0))
+        let of = |handle: &Handle| IOObjectGetUserRetainCount(handle.0);
+        let accelerators = held.iter().map(|accelerator| of(&accelerator.0));
+        let still_running = held_clients.iter().filter(|client| client.id().is_some());
+        accelerators
+            .chain(still_running.map(|client| of(&client.0)))
             .collect()
     };
-    let before = references();
-    for _ in 0..500 {
+    let ports_before = ports_in_use();
+    for _ in 0..READINGS {
         for accelerator in accelerators() {
+            accelerator.name();
             accelerator.utilization();
             for client in accelerator.clients().unwrap_or_default() {
+                client.id();
                 client.pid();
                 client.busy_ns();
             }
         }
     }
-    assert_eq!(references(), before);
+    assert!(references().iter().all(|count| *count == 1));
+    assert!(ports_in_use() <= ports_before + PORTS_OF_OTHERS);
+}
+
+/// `ipc_info_space_basic_t` of mach_debug/ipc_info.h.
+#[repr(C)]
+#[derive(Default)]
+struct PortSpace {
+    generation_mask: u32,
+    table_size: u32,
+    table_next: u32,
+    table_in_use: u32,
+    reserved: [u32; 2],
+}
+
+// SAFETY: both are declared as in the headers. mach_init.h: a port name that is
+// set before the program starts and never changes. mach_port.h: a function that
+// takes that name and fills the structure it is given, which is the one above.
+unsafe extern "C" {
+    safe static mach_task_self_: u32;
+    safe fn mach_port_space_basic_info(task: u32, info: &mut PortSpace) -> i32;
+}
+
+/// Number of port names this process holds.
+fn ports_in_use() -> u32 {
+    let mut space = PortSpace::default();
+    let status = mach_port_space_basic_info(mach_task_self_, &mut space);
+    assert_eq!(status, SUCCESS);
+    space.table_in_use
 }

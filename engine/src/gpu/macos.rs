@@ -121,7 +121,7 @@ impl ProcessReader {
         let busy_ns = busy_ns_by_client(&self.accelerators, |key, client| {
             owners.extend(client.pid().map(|pid| (key, pid)));
         })
-        .ok_or("the list of GPU clients kept changing")?;
+        .ok_or("the list of GPU clients was cut short")?;
 
         let shares = self.busy_time.advance(Instant::now(), busy_ns);
         Ok(shares.map(|shares| ProcessLoads {
@@ -135,8 +135,8 @@ impl ProcessReader {
 }
 
 /// The busy time of every client of every GPU, each of which is also shown to
-/// `visit`. `None` if a list of clients
-/// changed while it was read: a missing client would look new next time, and
+/// `visit`. A client whose program has just ended has no values and is left out.
+/// `None` if a list was cut short: a missing client would look new next time, and
 /// all it ever did would count as done just then.
 fn busy_ns_by_client(
     accelerators: &[Accelerator],

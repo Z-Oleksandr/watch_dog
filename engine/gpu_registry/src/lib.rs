@@ -15,6 +15,15 @@
 //! reference to a registry object and releases it, `CFRetained` does the same for
 //! Core Foundation objects. Nothing is released by hand, and no pointer leaves
 //! the function that got it.
+//!
+//! The kernel counts at most 65,534 references a process holds to one object.
+//! With more at once, releasing them leaves that one port name behind.
+//!
+//! # Cost
+//!
+//! A reading takes time in proportion to the connections programs have to the
+//! GPU and the command queues they have open, about 15 µs per connection. There
+//! is no upper limit, and every program on this Mac can add to both.
 
 #![cfg(target_os = "macos")]
 
@@ -70,8 +79,9 @@ impl Drop for Handle {
 struct Walk(Handle);
 
 impl Walk {
-    /// Every remaining object, or nothing if the registry changed meanwhile so
-    /// that the walk ended early.
+    /// Every remaining object. IOKitLib.h asks to check whether the iterator is
+    /// still valid at the end, since some end early after a change; then there is
+    /// no result.
     fn collect(self) -> Option<Vec<Handle>> {
         let objects = std::iter::from_fn(|| Handle::new(IOIteratorNext(self.0 .0))).collect();
         IOIteratorIsValid(self.0 .0).then_some(objects)
@@ -118,7 +128,8 @@ impl Accelerator {
         self.0.text("model")
     }
 
-    /// The load in percent, as the driver calculates it.
+    /// The load in percent, as the driver calculates it. It is passed on as it
+    /// is, so a caller has to limit it to the range it can use.
     ///
     /// Reading it starts a new measurement for every reader on the machine, so
     /// a reading shortly after somebody else's is 0. Time in which the GPU was
@@ -128,8 +139,10 @@ impl Accelerator {
         number(statistics.downcast_ref()?, "Device Utilization %").map(|percent| percent as f64)
     }
 
-    /// Everybody using this GPU right now. `None` if the list changed while it
-    /// was read, so that it may be incomplete.
+    /// Everybody using this GPU when the call was made. The list is a snapshot:
+    /// a program that starts afterwards is missing, and the client of one that
+    /// has ended answers `None` to everything. `None` if the walk over the list
+    /// was cut short.
     pub fn clients(&self) -> Option<Vec<Client>> {
         let mut plane = plane_name(kIOServicePlane);
         let mut iterator: io_iterator_t = 0;
@@ -164,10 +177,13 @@ impl Client {
     /// the value can go down. `None` if macOS keeps no such record.
     pub fn busy_ns(&self) -> Option<u64> {
         let usage = self.0.property("AppUsage")?;
+        let queues = usage.downcast_ref::<CFArray>()?;
         // SAFETY: the cast only says that the elements are Core Foundation
-        // objects. IOKitLib.h: registry properties are created as such, down to
-        // the last element. Which type each one has is checked below.
-        let queues = unsafe { usage.downcast_ref::<CFArray>()?.cast_unchecked::<CFType>() };
+        // objects. IOKitLib.h lists the kernel classes a property can consist of
+        // and that each is created as its Core Foundation counterpart. We
+        // conclude that this holds for the elements of an array too. Which type
+        // each one has is checked below.
+        let queues = unsafe { queues.cast_unchecked::<CFType>() };
         queues.iter().try_fold(0, |total: u64, queue| {
             let used = number(queue.downcast_ref()?, "accumulatedGPUTime")?;
             Some(total.saturating_add(u64::try_from(used).ok()?))
@@ -178,8 +194,9 @@ impl Client {
 fn number(dictionary: &CFDictionary, key: &'static str) -> Option<i64> {
     // SAFETY: the cast only says that keys are strings and values Core Foundation
     // objects. Registry dictionaries are made from `OSDictionary`, whose keys are
-    // symbols (OSDictionary.h), created as `CFString` (IOKitLib.h). The type of
-    // the value is checked below.
+    // symbols (OSDictionary.h), created as `CFString` (IOKitLib.h). We conclude
+    // that this holds for dictionaries inside an array too. The type of the value
+    // is checked below.
     let dictionary = unsafe { dictionary.cast_unchecked::<CFString, CFType>() };
     dictionary
         .get(&CFString::from_static_str(key))?
