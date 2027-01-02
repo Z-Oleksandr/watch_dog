@@ -53,8 +53,8 @@ And that is basically it, **however** that is more of a test run. In order to fu
 3. Choose a process manager, which will allow the app to run in the background, for example pm2 (a process manager for Node.js apps)
 4. Execute `npm install -g pm2`
 5. Move to front_panel dir `cd watch_dog/front_panel/`
-6. Execute `npm ci --omit=dev` (from a release) or `npm install && npm run build` (from source)
-7. Start the app `pm2 start npm --name watch_dog -- run watch_dog`
+6. Execute `npm ci --omit=dev` (from a release) or `npm ci && npm run build` (from source)
+7. Start the app `pm2 start npm --name watch_dog -- run watch_dog` (with an engine you built yourself: `-- run launch` at the end)
 8. If you have firewall enabled, allow access at port 9000: `ufw allow 9000`. The browser talks to the engine through the front panel (`/ws`), so port 8999 stays closed; the launcher binds the engine to `127.0.0.1` only.
 9. Now you can access the app from any device in your local network at `http://<server-private-ip>:9000`
 10. To have pm2 automatically run on system startup execute: `pm2 startup`, run the command it prints, and then `pm2 save`, so that the app is started too
@@ -62,6 +62,41 @@ And that is basically it, **however** that is more of a test run. In order to fu
 Note: the launcher makes the engine binary executable itself. If that fails (read-only filesystem), run `chmod +x engine/app_linux/engine` from the project root.
 
 Note: the panel has no login. Anyone who can open it also sees the names of the running processes and the output of the docker containers.
+
+### Updating
+
+**From a release:** delete a `watch_dog-old` left from the last update. Then, in the folder that holds `watch_dog`, with the new version instead of `X.Y.Z`:
+
+```
+curl -fLO https://github.com/Z-Oleksandr/watch_dog/releases/download/vX.Y.Z/watch_dog-vX.Y.Z-full.tar.gz
+```
+
+Stop the app with `Ctrl-C` or `pm2 stop watch_dog`, and replace it:
+
+```
+mv watch_dog watch_dog-old
+tar -xzf watch_dog-vX.Y.Z-full.tar.gz
+cp -R watch_dog-old/logs watch_dog/
+cd watch_dog/front_panel
+npm ci --omit=dev
+```
+
+Leave out the `cp` line if you have no recordings. On macOS use `curl` as shown, since macOS blocks the engine of an archive downloaded with a browser.
+
+**From source:** in `watch_dog` (on Windows, stop the app first):
+
+```
+git pull
+cd engine
+cargo build --release
+cd ../front_panel
+npm ci
+npm run build
+```
+
+With a downloaded engine, unpack the new one as in step 2 of [the steps from source](#steps-from-source) instead of running `cargo build --release`. If `git pull` refuses because of `package-lock.json`, run `git checkout front_panel/package-lock.json` first.
+
+Then stop the app if it still runs (`Ctrl-C`) and start it again in `front_panel/` with the command you used before, or run `pm2 restart watch_dog`. Reload the page in the browser. If the app finds at the start that a part is still out of date, it prints which one and what to run (under pm2 see `pm2 logs watch_dog`).
 
 ### Front panel configuration (optional)
 

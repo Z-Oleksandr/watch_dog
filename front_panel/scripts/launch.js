@@ -21,9 +21,12 @@
 const { spawn } = require("child_process");
 const nodeFs = require("fs");
 const path = require("path");
+const { outdatedEngineMessage } = require("./outdated_engine");
+const { outdatedPageMessage } = require("./page_sources");
 
 const FRONT_PANEL_DIR = path.resolve(__dirname, "..");
-const ENGINE_DIR = path.resolve(FRONT_PANEL_DIR, "..", "engine");
+const PROJECT_DIR = path.resolve(FRONT_PANEL_DIR, "..");
+const ENGINE_DIR = path.join(PROJECT_DIR, "engine");
 const DEFAULT_ENGINE_ADDR = "127.0.0.1:8999";
 const STOP_GRACE_MS = 10_000;
 const ENGINE_MODES = Object.freeze(["prebuilt", "source", "none"]);
@@ -107,6 +110,24 @@ function resolveEngineBinary(
         }
     }
     return file;
+}
+
+/**
+ * Prints the message of each check that has one. The checks run beside the app, and one
+ * that fails prints nothing: a missing message is better than a wrong one. Each line has
+ * the time, since a process manager keeps the output of earlier starts.
+ *
+ * @param {Promise<string | null>[]} checks
+ * @param {(line: string) => void} [print]
+ */
+async function reportOutdatedParts(checks, print = (line) => process.stderr.write(line)) {
+    const reports = checks.map(async (check) => {
+        const message = await check;
+        if (message) {
+            print(`launch: ${new Date().toISOString()} ${message}\n`);
+        }
+    });
+    await Promise.allSettled(reports);
 }
 
 function main() {
@@ -197,11 +218,30 @@ function main() {
         // A synchronous spawn failure must not leave the other child running.
         process.stderr.write(`launch: ${err.message}\n`);
         stopAll(1);
+        return;
     }
+
+    const checks = [outdatedPageMessage(FRONT_PANEL_DIR)];
+    if (engineBinary) {
+        checks.push(
+            outdatedEngineMessage({
+                mode: args.engine,
+                engineFile: engineBinary,
+                projectDir: PROJECT_DIR,
+            })
+        );
+    }
+    void reportOutdatedParts(checks);
 }
 
 if (require.main === module) {
     main();
 }
 
-module.exports = { parseArgs, resolveEngineBinary, LaunchError, PREBUILT_DIRS };
+module.exports = {
+    parseArgs,
+    resolveEngineBinary,
+    reportOutdatedParts,
+    LaunchError,
+    PREBUILT_DIRS,
+};
