@@ -22,8 +22,57 @@ pub struct StatsSnapshot {
     pub stats: SystemStats,
 }
 
-pub type StatsSender = broadcast::Sender<Arc<StatsSnapshot>>;
 pub type StatsReceiver = broadcast::Receiver<Arc<StatsSnapshot>>;
+
+/// Hands every snapshot to the panels and to the recorder. The panels share one
+/// channel and the recorder has another, which tells the sampler whether a panel is
+/// open.
+#[derive(Clone)]
+pub struct StatsFeed {
+    panels: broadcast::Sender<Arc<StatsSnapshot>>,
+    recordings: broadcast::Sender<Arc<StatsSnapshot>>,
+}
+
+impl StatsFeed {
+    pub fn new() -> Self {
+        StatsFeed {
+            panels: broadcast::channel(config::BROADCAST_CAPACITY).0,
+            recordings: broadcast::channel(config::BROADCAST_CAPACITY).0,
+        }
+    }
+
+    /// The snapshots for a panel, with everything that can be read.
+    pub fn watch(&self) -> StatsReceiver {
+        self.panels.subscribe()
+    }
+
+    /// The snapshots for a recording, which does not store the GPU: its load is
+    /// unknown in them unless a panel is open as well.
+    pub fn record(&self) -> StatsReceiver {
+        self.recordings.subscribe()
+    }
+
+    pub fn has_panels(&self) -> bool {
+        self.panels.receiver_count() > 0
+    }
+
+    fn has_listeners(&self) -> bool {
+        self.has_panels() || self.recordings.receiver_count() > 0
+    }
+
+    fn send(&self, snapshot: Arc<StatsSnapshot>) {
+        for channel in [&self.panels, &self.recordings] {
+            if channel.receiver_count() == 0 {
+                continue;
+            }
+            // The only error here is "every subscriber went away between the count
+            // check and now", which is ordinary.
+            if let Err(e) = channel.send(Arc::clone(&snapshot)) {
+                debug!("No stats subscribers remaining: {}", e);
+            }
+        }
+    }
+}
 
 /// Counts stats ticks down to the next run of a slower, more expensive read.
 /// Due on the first tick and again after every `every` ticks.
@@ -69,19 +118,19 @@ pub fn spawn(
     gpu_loads: Option<LoadReader>,
     tracker: &TaskTracker,
     shutdown: CancellationToken,
-) -> StatsSender {
-    let (tx, _rx) = broadcast::channel::<Arc<StatsSnapshot>>(config::BROADCAST_CAPACITY);
-    let sender = tx.clone();
+) -> StatsFeed {
+    let feed = StatsFeed::new();
+    let sampled = feed.clone();
     let battery = topology
         .has_battery
         .then(|| BackgroundRead::new("Battery", battery::read));
     let gpus = gpu_loads.map(|mut loads| BackgroundRead::new("GPU", move || loads.read()));
 
     tracker.spawn(async move {
-        run(topology, handles, battery, gpus, tx, shutdown).await;
+        run(topology, handles, battery, gpus, sampled, shutdown).await;
     });
 
-    sender
+    feed
 }
 
 async fn run(
@@ -89,7 +138,7 @@ async fn run(
     handles: HardwareHandles,
     mut battery: Option<BackgroundRead<BatteryStatus>>,
     mut gpus: Option<BackgroundRead<GpuLoads>>,
-    tx: StatsSender,
+    feed: StatsFeed,
     shutdown: CancellationToken,
 ) {
     let mut ticker = interval(config::STATS_INTERVAL);
@@ -118,7 +167,7 @@ async fn run(
 
         // With nobody listening there is nothing to compute. This keeps an idle
         // engine at zero cost, which is how it behaved before the refactor.
-        if tx.receiver_count() == 0 {
+        if !feed.has_listeners() {
             temp_cadence.reset();
             disk_temp_cadence.reset();
             battery_cadence.reset();
@@ -152,8 +201,13 @@ async fn run(
             }
             battery.latest()
         });
+        let is_watched = feed.has_panels();
         if let Some(gpus) = &mut gpus {
-            gpus.start();
+            if is_watched {
+                gpus.start();
+            } else {
+                gpus.reset();
+            }
         }
 
         // sysinfo reads procfs and sysfs synchronously. Reading an NVMe
@@ -196,8 +250,9 @@ async fn run(
         cached_disk_temperatures = disk_temperatures;
 
         if let Some(gpus) = &mut gpus {
-            stats.gpu_usage = gpus
-                .latest()
+            stats.gpu_usage = is_watched
+                .then(|| gpus.latest())
+                .flatten()
                 .unwrap_or_else(|| vec![None; topology.gpu_count]);
         }
 
@@ -209,16 +264,10 @@ async fn run(
             }
         };
 
-        let snapshot = Arc::new(StatsSnapshot {
+        feed.send(Arc::new(StatsSnapshot {
             json: Arc::from(json.as_str()),
             stats,
-        });
-
-        // The only error here is "every subscriber went away between the count
-        // check and now", which is ordinary.
-        if let Err(e) = tx.send(snapshot) {
-            debug!("No stats subscribers remaining: {}", e);
-        }
+        }));
     }
 }
 
@@ -268,7 +317,7 @@ mod tests {
 
     /// A sampler on a machine without disks, sensors or interfaces.
     struct TestSampler {
-        sender: StatsSender,
+        feed: StatsFeed,
         frames: StatsReceiver,
         shutdown: CancellationToken,
         task: tokio::task::JoinHandle<()>,
@@ -295,7 +344,7 @@ mod tests {
         /// Leaves the sampler without a client for a while, then connects again.
         async fn reconnect(self) -> Self {
             let TestSampler {
-                sender,
+                feed,
                 frames,
                 shutdown,
                 task,
@@ -303,8 +352,8 @@ mod tests {
             drop(frames);
             tokio::time::sleep(config::STATS_INTERVAL * 2).await;
             TestSampler {
-                frames: sender.subscribe(),
-                sender,
+                frames: feed.watch(),
+                feed,
                 shutdown,
                 task,
             }
@@ -366,18 +415,19 @@ mod tests {
             disks: Disks::new(),
             components,
         };
-        let (sender, frames) = broadcast::channel(config::BROADCAST_CAPACITY);
+        let feed = StatsFeed::new();
+        let frames = feed.watch();
         let shutdown = CancellationToken::new();
         let task = tokio::spawn(run(
             topology,
             handles,
             battery,
             gpus,
-            sender.clone(),
+            feed.clone(),
             shutdown.clone(),
         ));
         TestSampler {
-            sender,
+            feed,
             frames,
             shutdown,
             task,
@@ -523,7 +573,7 @@ mod tests {
         });
         next_loads(&mut sampler).await;
         let TestSampler {
-            sender,
+            feed,
             frames,
             shutdown,
             task,
@@ -536,10 +586,57 @@ mod tests {
         assert_eq!(reads.load(Ordering::SeqCst), reads_at_leaving);
 
         is_hanging.store(true, Ordering::SeqCst);
-        let mut frames = sender.subscribe();
+        let mut frames = feed.watch();
         let first = frames.recv().await.expect("the sampler keeps running");
         assert_eq!(first.stats.gpu_usage, vec![None]);
         shutdown.cancel();
         task.await.expect("the sampler stops");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_recording_alone_neither_reads_the_gpu_nor_keeps_an_old_load() {
+        let reads = Arc::new(AtomicU32::new(0));
+        let is_slow = Arc::new(AtomicBool::new(false));
+        let (counted, waits) = (Arc::clone(&reads), Arc::clone(&is_slow));
+        let mut sampler = start_with_gpus(1, move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+            while waits.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Ok(vec![Some(50.0)])
+        });
+        next_loads(&mut sampler).await;
+
+        let TestSampler {
+            feed,
+            frames,
+            shutdown,
+            task,
+        } = sampler;
+        let mut recording = feed.record();
+        drop(frames);
+        let reads_at_leaving = reads.load(Ordering::SeqCst);
+        for _ in 0..60 {
+            let recorded = tokio::time::timeout(PATIENCE, recording.recv())
+                .await
+                .expect("a recording alone gets frames")
+                .expect("the sampler keeps running");
+            assert_eq!(recorded.stats.gpu_usage, vec![None]);
+        }
+        let may_have_been_starting = 1;
+        assert!(reads.load(Ordering::SeqCst) <= reads_at_leaving + may_have_been_starting);
+
+        is_slow.store(true, Ordering::SeqCst);
+        let frames = feed.watch();
+        let mut sampler = TestSampler {
+            feed,
+            frames,
+            shutdown,
+            task,
+        };
+        assert_eq!(sampler.next_frame().await["gpu_usage"], json!([null]));
+        is_slow.store(false, Ordering::SeqCst);
+        next_loads(&mut sampler).await;
+        sampler.stop().await;
     }
 }
