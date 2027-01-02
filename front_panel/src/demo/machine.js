@@ -21,10 +21,11 @@ const PERCENT = 100;
 const DECIMALS = 10;
 
 /** What the simulated processes use of the GPU together. */
-const USUAL_GPU_LOAD = PROCESSES.reduce((sum, [, , , gpu = 0]) => sum + gpu, 0);
+const USUAL_GPU_LOAD = PROCESSES.reduce((total, [, , , gpu = 0]) => total + gpu, 0);
 
 const roundTenth = (value) => Math.round(value * DECIMALS) / DECIMALS;
-const mean = (values) => values.reduce((sum, v) => sum + v, 0) / values.length;
+const sum = (values) => values.reduce((total, v) => total + v, 0);
+const mean = (values) => sum(values) / values.length;
 const approach = (current, target, response) => current + (target - current) * response;
 
 /**
@@ -61,6 +62,14 @@ export class SimulatedMachine {
 
     get uptime() {
         return this.#uptime;
+    }
+
+    /**
+     * What the last stats frame showed, for the processes that cause it.
+     * @returns {{ cpu: number, gpu: number }} `cpu` in percent of one core, `gpu` in percent
+     */
+    get load() {
+        return { cpu: sum(this.#cpu), gpu: this.#gpuLoad };
     }
 
     /** The `data_type` 0 frame. */

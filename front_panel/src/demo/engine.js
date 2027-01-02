@@ -59,6 +59,11 @@ export class SimulatedEngine {
         return this.#random.fork();
     }
 
+    /** The present load of the machine, as the gauges show it. */
+    get load() {
+        return this.#machine.load;
+    }
+
     /** The frames the engine sends right after a handshake: topology, then system info. */
     greeting() {
         return [this.#machine.topology(), this.#machine.systemInfo()];

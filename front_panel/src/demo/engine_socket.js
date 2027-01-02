@@ -67,6 +67,7 @@ export function createSimulatedSocketClass(engine) {
             });
             this.#processes = new ProcessListStream({
                 random: engine.forkRandom(),
+                readLoad: () => engine.load,
                 emit: (frame) => this.#deliver(frame),
             });
             this.#later(() => this.#open(), OPEN_DELAY_MS);

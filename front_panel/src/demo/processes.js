@@ -2,6 +2,7 @@ import { DATA_TYPE, PROCESS_ORDER, PROCESS_ORDER_MESSAGE } from "../protocol/mes
 import {
     FIRST_PROCESS_LIST_DELAY_MS,
     IDLE_PROCESSES,
+    PROCESS_CPU_SHARE,
     PROCESS_DRIFT,
     PROCESS_LIST_INTERVAL_MS,
     PROCESS_LIST_ROWS,
@@ -26,13 +27,21 @@ function heaviest(processes, order) {
         .slice(0, PROCESS_LIST_ROWS);
 }
 
+/** Splits `total` by weight, in tenths as the engine sends them. */
+function shareOut(total, weights) {
+    const perWeight = total / weights.reduce((sum, weight) => sum + weight, 0);
+    return weights.map((weight) => Math.round(weight * perWeight * 10) / 10);
+}
+
 /**
  * The process list of one connection. Like the engine, it takes a moment for
  * the first list, sends one every few seconds until stopped, and answers a
- * change of order at once.
+ * change of order at once. Its processes share the load of the machine, so that
+ * the list never claims much more than the gauges show.
  */
 export class ProcessListStream {
     #random;
+    #readLoad;
     #emit;
     #processes;
     #order = null;
@@ -42,10 +51,12 @@ export class ProcessListStream {
     /**
      * @param {object} options
      * @param {import("./random.js").Random} options.random
+     * @param {() => { cpu: number, gpu: number }} options.readLoad  Load of the machine.
      * @param {(frame: object) => void} options.emit
      */
-    constructor({ random, emit }) {
+    constructor({ random, readLoad, emit }) {
         this.#random = random;
+        this.#readLoad = readLoad;
         this.#emit = emit;
         let pid = FIRST_PID;
         this.#processes = PROCESSES.map(([name, usualCpu, usualRam, usualGpu = 0]) => {
@@ -98,21 +109,29 @@ export class ProcessListStream {
     }
 
     #advance(seconds) {
-        for (const process of this.#processes) {
-            process.cpu = this.#nextCpu(process.usualCpu);
+        const load = this.#readLoad();
+        const cpu = shareOut(
+            load.cpu * PROCESS_CPU_SHARE,
+            this.#processes.map(({ usualCpu }) => this.#cpuWeight(usualCpu))
+        );
+        const gpu = shareOut(
+            load.gpu,
+            this.#processes.map(({ usualGpu }) => this.#gpuWeight(usualGpu))
+        );
+        this.#processes.forEach((process, i) => {
+            process.cpu = cpu[i];
+            process.gpu = gpu[i];
             process.ram = this.#nextRam(process.usualRam);
-            process.gpu = this.#nextGpu(process.usualGpu);
             process.run_time += seconds;
-        }
+        });
     }
 
-    #nextCpu(usual) {
+    #cpuWeight(usual) {
         if (usual === 0) return 0;
         const { burstChance, burstCpu, cpuJitter } = PROCESS_DRIFT;
-        const cpu = this.#random.chance(burstChance)
+        return this.#random.chance(burstChance)
             ? this.#random.between(burstCpu.min, burstCpu.max)
             : usual * this.#random.between(1 - cpuJitter, 1 + cpuJitter);
-        return Math.round(cpu * 10) / 10;
     }
 
     #nextRam(usual) {
@@ -121,9 +140,9 @@ export class ProcessListStream {
         return Math.round(usual * this.#random.between(1 - ramJitter, 1 + ramJitter));
     }
 
-    #nextGpu(usual) {
+    #gpuWeight(usual) {
         const { gpuJitter } = PROCESS_DRIFT;
-        return Math.round(usual * this.#random.between(1 - gpuJitter, 1 + gpuJitter) * 10) / 10;
+        return usual * this.#random.between(1 - gpuJitter, 1 + gpuJitter);
     }
 
     #send() {

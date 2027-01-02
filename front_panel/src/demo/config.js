@@ -54,9 +54,10 @@ export const CPU = Object.freeze({
     jitter: 3,
 });
 
+/** The simulated processes hold almost 21 GB of the baseline. */
 export const RAM = Object.freeze({
-    totalMb: 32_000,
-    baselineMb: 9_800,
+    totalMb: 64_000,
+    baselineMb: 22_000,
     loadMb: 6_500,
     driftMb: 120,
     response: 0.1,
@@ -137,6 +138,13 @@ export const PROCESS_LIST_ROWS = 40;
 /** Processes beyond the simulated ones, which would never make it into a list. */
 export const IDLE_PROCESSES = 214;
 
+/**
+ * Part of the CPU load that the simulated processes cause. The rest belongs to
+ * the idle ones, and leaves room for the gauge to fall while a list is shown.
+ */
+export const PROCESS_CPU_SHARE = 0.8;
+
+/** How the processes change from list to list. `burstCpu` is a weight, like the CPU in `PROCESSES`. */
 export const PROCESS_DRIFT = Object.freeze({
     cpuJitter: 0.15,
     gpuJitter: 0.15,
@@ -147,8 +155,9 @@ export const PROCESS_DRIFT = Object.freeze({
 
 /**
  * Invented processes as `[name, CPU % of one core, RAM in MB, GPU %]`; most use
- * no GPU and leave it out. Kernel threads have no memory of their own, which the
- * engine reports as unknown.
+ * no GPU and leave it out. CPU and GPU are weights, by which the processes share
+ * the present load of the machine. Kernel threads have no memory of their own,
+ * which the engine reports as unknown.
  */
 export const PROCESSES = Object.freeze([
     ["media-transcoder-worker-with-a-rather-long-name", 212, 1216, 34],
