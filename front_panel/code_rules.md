@@ -754,6 +754,7 @@ module.exports = (env, argv) => {
             new webpack.DefinePlugin({ __DEV__: JSON.stringify(!isProd) }),
             new HtmlPagePlugin({ template, filename: "index.html", demo, values }),
         ],
+        optimization: { minimizer: [terserMinimizer(), "..."] },
         performance: {
             maxAssetSize: 400_000,
             maxEntrypointSize: 400_000,
@@ -767,6 +768,7 @@ module.exports = (env, argv) => {
 2. `HtmlPagePlugin` (`scripts/html_page_plugin.js`) injects the hashed script name into `index.html`. Hand-maintaining `<script src="/main.js">` breaks the moment hashes are introduced. In the template, `{{name}}` is an HTML-escaped value from `webpack.config.js`, and markup between `<!-- demo:start -->` and `<!-- demo:end -->` appears only in the demo build. An unknown placeholder or unpaired marker fails the build.
 3. Dynamic `import()` for Chart.js and the 3D controls so the gauges render before three.js finishes downloading.
 4. `mode` is never hard-coded; scripts pass it.
+5. Scripts are minified with terser, set in `webpack.config.js` with two passes. webpack's own minifier, its default since 5.114, still gets fixes for broken output. `"..."` keeps webpack's own minimizers for `index.html` and the demo's stylesheets.
 
 ### Linting & Formatting
 
