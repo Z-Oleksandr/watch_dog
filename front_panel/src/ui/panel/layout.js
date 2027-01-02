@@ -12,6 +12,13 @@ const MAX_LABEL_CHARS = 14;
 
 const round = (v) => Math.round(v);
 
+/** What GPU names start with and a dial has no room for. */
+const GPU_MAKER = /^(?:AMD|Apple|Intel|NVIDIA)\s+(?:(?:GeForce|Radeon)\s+)?/i;
+
+function shorten(label, maxChars = MAX_LABEL_CHARS) {
+    return label.length > maxChars ? `${label.slice(0, maxChars - 1)}…` : label;
+}
+
 /** Splits `total` CPU threads into `clusters` near-equal groups. */
 export function distributeThreads(total, clusters) {
     const base = Math.floor(total / clusters);
@@ -89,12 +96,8 @@ export function tempClusterOptions(groups) {
         },
         members: groups.map((group) => {
             const critical = group.critical || TEMP_FALLBACK_CRITICAL;
-            const label = group.display;
             return {
-                label:
-                    label.length > MAX_LABEL_CHARS
-                        ? `${label.slice(0, MAX_LABEL_CHARS - 1)}…`
-                        : label,
+                label: shorten(group.display),
                 unit: "°",
                 max: critical,
                 zones: tempZones(critical),
@@ -102,5 +105,40 @@ export function tempClusterOptions(groups) {
                 alertAt: tempAlertAt(group.critical),
             };
         }),
+    };
+}
+
+/**
+ * A label per GPU: the model without its maker, with the GPU's number when
+ * several are the same, or only the number when the model is unknown.
+ * @param {Array<{ name: string | null }>} gpus
+ * @returns {string[]}
+ */
+export function gpuLabels(gpus) {
+    const models = gpus.map(({ name }) => (name ?? "").trim().replace(GPU_MAKER, ""));
+    return models.map((model, i) => {
+        if (model === "") {
+            return `GPU ${i}`;
+        }
+        if (models.filter((other) => other === model).length === 1) {
+            return shorten(model);
+        }
+        const number = ` #${i}`;
+        return shorten(model, MAX_LABEL_CHARS - number.length) + number;
+    });
+}
+
+/**
+ * Gauge cluster options for the GPU section: one dial, or the busiest GPU plus
+ * one dial each. An average would hide a full GPU among idle ones.
+ * @param {Array<{ name: string | null }>} gpus
+ */
+export function gpuClusterOptions(gpus) {
+    const dial = { unit: "%", max: 100, format: round };
+    return {
+        id: "gpu",
+        title: "GPU",
+        summary: { ...dial, label: gpus.length > 1 ? "Busiest" : "GPU", aggregate: "max" },
+        members: gpuLabels(gpus).map((label) => ({ ...dial, label })),
     };
 }

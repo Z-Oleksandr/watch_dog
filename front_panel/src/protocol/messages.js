@@ -119,6 +119,11 @@ function isBattery(v) {
     );
 }
 
+/** `null` marks a GPU whose model the engine does not know. */
+function isGpu(v) {
+    return isObject(v) && (v.name === null || isString(v.name));
+}
+
 function validateTopology(f) {
     if (!Number.isInteger(f.num_cpus) || f.num_cpus < 1) return invalid("num_cpus");
     if (!isNumberArray(f.disks_space)) return invalid("disks_space");
@@ -138,6 +143,9 @@ function validateTopology(f) {
         return invalid("disks_temp_warning");
     }
     if (f.has_battery !== undefined && !isBoolean(f.has_battery)) return invalid("has_battery");
+    if (f.gpus !== undefined && !(Array.isArray(f.gpus) && f.gpus.every(isGpu))) {
+        return invalid("gpus");
+    }
     return valid(f);
 }
 
@@ -161,6 +169,9 @@ function validateStats(f) {
     }
     if (f.battery !== undefined && f.battery !== null && !isBattery(f.battery)) {
         return invalid("battery");
+    }
+    if (f.gpu_usage !== undefined && !isNullableNumberArray(f.gpu_usage)) {
+        return invalid("gpu_usage");
     }
     return valid(f);
 }

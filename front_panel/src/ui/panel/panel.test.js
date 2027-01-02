@@ -30,6 +30,7 @@ const STATS = Object.freeze({
 const ROOT_IDS = Object.freeze({
     cpu: "cpu-cluster",
     temp: "temp-cluster",
+    gpu: "gpu-cluster",
     storage: "storage-cluster",
     ram: "ram-gauge",
     netDown: "net-down-gauge",
@@ -52,6 +53,7 @@ describe("Panel", () => {
             document.body.append(roots[name]);
         }
         roots.battery.hidden = true;
+        roots.gpu.hidden = true;
         panel = new Panel(roots);
     });
 
@@ -118,6 +120,72 @@ describe("Panel", () => {
         const shown = announced("battery-gauge");
         panel.zero();
         expect([shown, announced("battery-gauge")]).toEqual(["64", null]);
+    });
+
+    describe("GPU section", () => {
+        const ONE_GPU = Object.freeze({ ...TOPOLOGY, gpus: [{ name: "Apple M1 Max" }] });
+        const THREE_GPUS = Object.freeze({
+            ...TOPOLOGY,
+            gpus: [{ name: "A" }, { name: "B" }, { name: null }],
+        });
+        const gpuSlot = () => document.getElementById("gpu-cluster");
+        const summary = () =>
+            gpuSlot().querySelector(".cluster-summary").getAttribute("aria-valuenow");
+        const members = () =>
+            [...gpuSlot().querySelectorAll(".cluster-member")].map((dial) => [
+                dial.getAttribute("aria-label"),
+                dial.getAttribute("aria-valuenow"),
+            ]);
+
+        it("is_absent_unless_the_engine_reports_a_gpu", () => {
+            panel.applyTopology(TOPOLOGY);
+            panel.applyStats(STATS);
+            expect([gpuSlot().hidden, gpuSlot().childElementCount]).toEqual([true, 0]);
+        });
+
+        it("shows_a_single_gpu_on_one_dial", () => {
+            panel.applyTopology(ONE_GPU);
+            panel.applyStats({ ...STATS, gpu_usage: [41.7] });
+            expect([gpuSlot().hidden, summary(), members()]).toEqual([false, "42", []]);
+        });
+
+        it("shows_the_busiest_of_several_gpus_and_each_of_them", () => {
+            panel.applyTopology(THREE_GPUS);
+            panel.applyStats({ ...STATS, gpu_usage: [3, null, 88] });
+            expect(summary()).toBe("88");
+            expect(members()).toEqual([
+                ["A", "3"],
+                ["B", null],
+                ["GPU 2", "88"],
+            ]);
+        });
+
+        it.each([
+            ["null", { gpu_usage: [null] }, ONE_GPU],
+            ["null_for_all", { gpu_usage: [null, null, null] }, THREE_GPUS],
+            ["no_field", {}, ONE_GPU],
+        ])("has_no_reading_after_%s", (_, usage, topology) => {
+            panel.applyTopology(topology);
+            panel.applyStats({ ...STATS, ...usage });
+            expect(summary()).toBeNull();
+        });
+
+        it("is_remembered_for_the_next_visit", () => {
+            panel.applyTopology(ONE_GPU);
+            panel.destroy();
+            gpuSlot().hidden = true;
+            panel = new Panel(roots);
+            expect([gpuSlot().hidden, gpuSlot().childElementCount]).toEqual([false, 1]);
+        });
+
+        it("goes_away_when_a_restarted_engine_reports_no_gpu", () => {
+            panel.applyTopology(ONE_GPU);
+            panel.applyTopology(TOPOLOGY);
+            expect([gpuSlot().hidden, gpuSlot().childElementCount]).toEqual([true, 0]);
+            panel.destroy();
+            panel = new Panel(roots);
+            expect(gpuSlot().hidden).toBe(true);
+        });
     });
 
     it("divides_the_traffic_by_the_time_it_was_counted_over", () => {

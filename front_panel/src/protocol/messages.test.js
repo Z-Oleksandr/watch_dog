@@ -60,6 +60,29 @@ describe("parseFrame", () => {
     });
 });
 
+describe("GPU fields", () => {
+    it.each([undefined, [], [{ name: "Apple M1 Max" }, { name: null }]])(
+        "accepts_the_gpus_%j",
+        (gpus) => {
+            expect(validateFrame({ ...topology, gpus }).ok).toBe(true);
+        }
+    );
+
+    it.each([null, {}, ["Apple M1 Max"], [{}], [{ name: 7 }]])("rejects_the_gpus_%j", (gpus) => {
+        expect(validateFrame({ ...topology, gpus })).toMatchObject({ reason: "gpus" });
+    });
+
+    it.each([undefined, [], [41.7], [null, 0]])("accepts_the_loads_%j", (usage) => {
+        expect(validateFrame({ ...stats, gpu_usage: usage }).ok).toBe(true);
+    });
+
+    it.each([null, 41.7, ["41"]])("rejects_the_loads_%j", (usage) => {
+        expect(validateFrame({ ...stats, gpu_usage: usage })).toMatchObject({
+            reason: "gpu_usage",
+        });
+    });
+});
+
 const battery = { percent: 80, external_power: true, charging: false };
 
 describe("battery fields", () => {

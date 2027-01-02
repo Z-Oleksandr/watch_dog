@@ -5,7 +5,12 @@ import { log } from "../../util/logger.js";
 import { readFlag, writeFlag } from "../../util/storage.js";
 import { createBatteryGauge, showBattery } from "./battery_dial.js";
 import { driveReading, sameTemps, summarizeDriveTemps } from "./drive_temps.js";
-import { distributeThreads, groupSensors, tempClusterOptions } from "./layout.js";
+import {
+    distributeThreads,
+    gpuClusterOptions,
+    groupSensors,
+    tempClusterOptions,
+} from "./layout.js";
 import { NetworkGauge } from "./network_dial.js";
 import { buildUnavailableSection } from "./unavailable_section.js";
 
@@ -14,18 +19,24 @@ const MAX_CPU_CLUSTERS_DESKTOP = 4;
 const MAX_CPU_CLUSTERS_MOBILE = 2;
 /** Remembered so that a reload lays the row out for the battery before the engine reports it. */
 const HAS_BATTERY_KEY = "wd_has_battery";
+/** Remembered so that a reload does not add the GPU section a moment after the others. */
+const HAS_GPU_KEY = "wd_has_gpu";
+/** Stands for the GPUs of the last visit until the engine reports them. */
+const REMEMBERED_GPU = Object.freeze({ name: null });
 
 const round = (v) => Math.round(v);
 
 /**
  * The gauge dashboard: CPU, temperature and storage clusters plus RAM and
- * network dials, and a battery dial on machines that have one. Built once with
+ * network dials, and on machines that have them a GPU cluster and a battery
+ * dial. Built once with
  * placeholders, rebuilt from the topology frame, and updated from stats frames.
  */
 export class Panel {
     #roots;
     #cpuCluster = null;
     #tempCluster = null;
+    #gpuCluster = null;
     #storageCluster = null;
     #ramGauge = null;
     #netGauges = [];
@@ -39,8 +50,8 @@ export class Panel {
     #lastDiskTemps = null;
 
     /**
-     * @param {{ cpu: HTMLElement, temp: HTMLElement, storage: HTMLElement,
-     *           ram: HTMLElement, netDown: HTMLElement, netUp: HTMLElement,
+     * @param {{ cpu: HTMLElement, temp: HTMLElement, gpu: HTMLElement,
+     *           storage: HTMLElement, ram: HTMLElement, netDown: HTMLElement, netUp: HTMLElement,
      *           battery: HTMLElement }} roots
      */
     constructor(roots) {
@@ -64,6 +75,7 @@ export class Panel {
             data.temp_sensors,
             data.disks_temp_warning,
             Boolean(data.has_battery),
+            data.gpus ?? [],
         ]);
         if (key === this.#topologyKey) {
             return;
@@ -111,6 +123,10 @@ export class Panel {
                 tempClusterOptions(this.#tempGroups)
             );
         }
+
+        const gpus = data.gpus ?? [];
+        writeFlag(HAS_GPU_KEY, gpus.length > 0);
+        this.#gpuCluster = this.#buildGpuCluster(gpus);
 
         const ramMax = Math.round(data.init_ram_total / 1000);
         this.#ramGauge = new DecoGauge(this.#roots.ram, {
@@ -179,6 +195,10 @@ export class Panel {
             this.#tempCluster.setValues(groupValues);
         }
 
+        this.#gpuCluster?.setValues(
+            this.#gpuCluster.values.map((_, i) => data.gpu_usage?.[i] ?? null)
+        );
+
         this.#ramGauge.set(data.ram_used / 1000);
         this.#storageCluster.setValues(data.disks_used_space.map((used) => used / 1000));
         this.#applyDiskTemps(data.disks_temperatures);
@@ -231,7 +251,9 @@ export class Panel {
     }
 
     #clusters() {
-        return [this.#cpuCluster, this.#tempCluster, this.#storageCluster].filter(Boolean);
+        return [this.#cpuCluster, this.#tempCluster, this.#gpuCluster, this.#storageCluster].filter(
+            Boolean
+        );
     }
 
     #gauges() {
@@ -243,6 +265,12 @@ export class Panel {
             new NetworkGauge(this.#roots.netDown, "Down"),
             new NetworkGauge(this.#roots.netUp, "Up"),
         ];
+    }
+
+    /** The slot is shown first, so that the dials are drawn at their final size. */
+    #buildGpuCluster(gpus) {
+        this.#roots.gpu.hidden = gpus.length === 0;
+        return gpus.length > 0 ? new GaugeCluster(this.#roots.gpu, gpuClusterOptions(gpus)) : null;
     }
 
     /** The slot is shown first, so that the dial is drawn at its final size. */
@@ -263,6 +291,7 @@ export class Panel {
             "Temperature",
             "awaiting connection"
         );
+        this.#gpuCluster = this.#buildGpuCluster(readFlag(HAS_GPU_KEY) ? [REMEMBERED_GPU] : []);
         this.#ramGauge = new DecoGauge(this.#roots.ram, {
             label: "RAM",
             unit: "%",
@@ -287,6 +316,7 @@ export class Panel {
         }
         this.#cpuCluster =
             this.#tempCluster =
+            this.#gpuCluster =
             this.#storageCluster =
             this.#ramGauge =
             this.#batteryGauge =
