@@ -5,6 +5,7 @@ const webpack = require("webpack");
 const CopyWebpackPlugin = require("copy-webpack-plugin");
 const MinimizerPlugin = require("minimizer-webpack-plugin");
 const { HtmlPagePlugin } = require("./scripts/html_page_plugin");
+const { PageSourcesPlugin } = require("./scripts/page_sources");
 
 /** Uncompressed size ceiling per emitted asset and per entrypoint. */
 const SIZE_BUDGET_BYTES = 700_000;
@@ -88,7 +89,9 @@ module.exports = (env = {}, argv) => {
                     sourceUrl: SOURCE_URL,
                 },
             }),
-            ...(isDemo ? [demoAssetCopies()] : []),
+            isDemo
+                ? demoAssetCopies()
+                : new PageSourcesPlugin({ sourceDir: path.resolve(__dirname, "src") }),
         ],
         optimization: {
             minimizer: [terserMinimizer(), "..."],
