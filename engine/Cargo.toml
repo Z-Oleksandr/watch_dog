@@ -1,3 +1,6 @@
+[workspace]
+members = ["gpu_registry"]
+
 [package]
 name = "engine"
 version = "1.1.0"
@@ -21,6 +24,7 @@ bollard = "0.22.0"
 tokio-util = { version = "0.7.15", features = ["rt"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+gpu_registry = { path = "gpu_registry" }
 libproc = "0.15.0"
 
 [dev-dependencies]

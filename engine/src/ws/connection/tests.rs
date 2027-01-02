@@ -60,6 +60,7 @@ impl TestEngine {
                 temp_registry: init_temp_sensors(&Components::new()),
                 disk_temp_registry: DiskTempRegistry::unavailable(),
                 has_battery: false,
+                gpu_count: 0,
                 system_data_json: Arc::from(r#"{"data_type":0}"#),
             }),
             info_template: Arc::new(SystemInfoTemplate::probe(docker.version())),

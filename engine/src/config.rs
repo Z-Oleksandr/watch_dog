@@ -28,9 +28,19 @@ pub const DISK_TEMP_INTERVAL: Duration = Duration::from_secs(30);
 /// pulling the charger should show on the panel without a long wait.
 pub const BATTERY_INTERVAL: Duration = Duration::from_secs(10);
 
-/// How long a battery call may take, normally about a millisecond, before the
-/// panel shows that there is no reading. At startup it means that there is none.
+/// How long a battery or GPU call may take, normally about a millisecond, before
+/// the panel shows that there is no reading. At startup it means that there is none.
 pub const PLATFORM_READ_LIMIT: Duration = Duration::from_secs(5);
+
+/// Age from which the busy times of the previous read are no longer compared
+/// with the present ones, so that the time without a client never counts.
+#[cfg(any(target_os = "macos", test))]
+pub const GPU_BASELINE_LIMIT: Duration = Duration::from_secs(10);
+
+/// What the first GPU reading after a pause is measured over, so that a client
+/// does not wait for a second read.
+#[cfg(target_os = "macos")]
+pub const GPU_FIRST_INTERVAL: Duration = Duration::from_millis(250);
 
 /// Warning threshold for spinning disks, in °C. HDD datasheets rate operation
 /// up to 55-60 °C and failure rates rise well before that, so the drive's own

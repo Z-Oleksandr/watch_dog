@@ -10,6 +10,7 @@ use crate::background_read::BackgroundRead;
 use crate::battery::{self, BatteryStatus};
 use crate::config;
 use crate::disk_temps::read_disk_temperatures;
+use crate::gpu::{GpuLoads, LoadReader};
 use crate::system_stats::{self, SystemStats};
 use crate::temperatures::read_temperatures;
 use crate::topology::{HardwareHandles, Topology};
@@ -65,6 +66,7 @@ impl Cadence {
 pub fn spawn(
     topology: Arc<Topology>,
     handles: HardwareHandles,
+    gpu_loads: Option<LoadReader>,
     tracker: &TaskTracker,
     shutdown: CancellationToken,
 ) -> StatsSender {
@@ -73,9 +75,10 @@ pub fn spawn(
     let battery = topology
         .has_battery
         .then(|| BackgroundRead::new("Battery", battery::read));
+    let gpus = gpu_loads.map(|mut loads| BackgroundRead::new("GPU", move || loads.read()));
 
     tracker.spawn(async move {
-        run(topology, handles, battery, tx, shutdown).await;
+        run(topology, handles, battery, gpus, tx, shutdown).await;
     });
 
     sender
@@ -85,6 +88,7 @@ async fn run(
     topology: Arc<Topology>,
     handles: HardwareHandles,
     mut battery: Option<BackgroundRead<BatteryStatus>>,
+    mut gpus: Option<BackgroundRead<GpuLoads>>,
     tx: StatsSender,
     shutdown: CancellationToken,
 ) {
@@ -121,6 +125,9 @@ async fn run(
             if let Some(battery) = &mut battery {
                 battery.reset();
             }
+            if let Some(gpus) = &mut gpus {
+                gpus.reset();
+            }
             continue;
         }
 
@@ -145,6 +152,9 @@ async fn run(
             }
             battery.latest()
         });
+        if let Some(gpus) = &mut gpus {
+            gpus.start();
+        }
 
         // sysinfo reads procfs and sysfs synchronously. Reading an NVMe
         // temperature alone blocks for ~12 ms, so this never runs on a runtime
@@ -172,7 +182,7 @@ async fn run(
         })
         .await;
 
-        let (returned_handles, stats, temperatures, disk_temperatures) = match sampled {
+        let (returned_handles, mut stats, temperatures, disk_temperatures) = match sampled {
             Ok(sampled) => sampled,
             Err(e) => {
                 error!("Stats sampling task failed: {}", e);
@@ -184,6 +194,13 @@ async fn run(
         handles = Some(returned_handles);
         cached_temperatures = temperatures;
         cached_disk_temperatures = disk_temperatures;
+
+        // Started above, so a GPU normally answers while the rest is being read.
+        if let Some(gpus) = &mut gpus {
+            stats.gpu_usage = gpus
+                .latest()
+                .unwrap_or_else(|| vec![None; topology.gpu_count]);
+        }
 
         let json = match serde_json::to_string(&stats) {
             Ok(json) => json,
@@ -213,7 +230,7 @@ mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::{Duration, Instant};
 
-    use serde_json::Value;
+    use serde_json::{json, Value};
     use sysinfo::{Components, Disks, Networks, System};
 
     use crate::background_read::tests::never_return;
@@ -313,13 +330,33 @@ mod tests {
     const PATIENCE: Duration = Duration::from_secs(10);
 
     fn start_sampler(has_battery: bool, read: ReadBattery) -> TestSampler {
+        start_with(
+            has_battery.then(|| BackgroundRead::new("Battery", read)),
+            0,
+            None,
+        )
+    }
+
+    fn start_with_gpus(
+        gpu_count: usize,
+        read: impl FnMut() -> Result<GpuLoads, String> + Send + 'static,
+    ) -> TestSampler {
+        start_with(None, gpu_count, Some(BackgroundRead::new("GPU", read)))
+    }
+
+    fn start_with(
+        battery: Option<BackgroundRead<BatteryStatus>>,
+        gpu_count: usize,
+        gpus: Option<BackgroundRead<GpuLoads>>,
+    ) -> TestSampler {
         let components = Components::new();
         let topology = Arc::new(Topology {
             disk_names: HashSet::new(),
             counted_interfaces: HashSet::new(),
             temp_registry: init_temp_sensors(&components),
             disk_temp_registry: DiskTempRegistry::unavailable(),
-            has_battery,
+            has_battery: battery.is_some(),
+            gpu_count,
             system_data_json: Arc::from("{}"),
         });
         let handles = HardwareHandles {
@@ -334,7 +371,8 @@ mod tests {
         let task = tokio::spawn(run(
             topology,
             handles,
-            has_battery.then(|| BackgroundRead::new("Battery", read)),
+            battery,
+            gpus,
             sender.clone(),
             shutdown.clone(),
         ));
@@ -434,5 +472,69 @@ mod tests {
         }
         assert!(READS.load(Ordering::SeqCst) > reads_before);
         sampler.stop().await;
+    }
+
+    /// The first loads to arrive, waited for in real time like a charge.
+    async fn next_loads(sampler: &mut TestSampler) -> Value {
+        let started = Instant::now();
+        while started.elapsed() < PATIENCE {
+            let loads = sampler.next_frame().await["gpu_usage"].take();
+            if loads[0].is_number() {
+                return loads;
+            }
+        }
+        panic!("no load arrived");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_machine_without_a_gpu_never_sends_a_load() {
+        for frame in sampled_frames(false, || Ok(HALF_FULL), 3).await {
+            assert_eq!(frame.get("gpu_usage"), None);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn gpu_loads_reach_the_frames_in_their_places() {
+        let mut sampler = start_with_gpus(2, || Ok(vec![Some(12.5), None]));
+        assert_eq!(next_loads(&mut sampler).await, json!([12.5, null]));
+        sampler.stop().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_gpu_read_that_never_returns_does_not_stop_the_frames() {
+        let mut sampler = start_with_gpus(2, never_return);
+        for _ in 0..15 {
+            assert_eq!(sampler.next_frame().await["gpu_usage"], json!([null, null]));
+        }
+        sampler.stop().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_gpu_is_read_only_while_there_is_a_client() {
+        let reads = Arc::new(AtomicU32::new(0));
+        let counted = Arc::clone(&reads);
+        let mut sampler = start_with_gpus(1, move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+            Ok(vec![Some(50.0)])
+        });
+        next_loads(&mut sampler).await;
+        let TestSampler {
+            sender,
+            frames,
+            shutdown,
+            task,
+        } = sampler;
+        drop(frames);
+        tokio::time::sleep(config::STATS_INTERVAL).await;
+        std::thread::sleep(Duration::from_millis(50));
+        let reads_at_leaving = reads.load(Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_secs(600)).await;
+        assert_eq!(reads.load(Ordering::SeqCst), reads_at_leaving);
+
+        let mut frames = sender.subscribe();
+        let first = frames.recv().await.expect("the sampler keeps running");
+        assert_eq!(first.stats.gpu_usage.len(), 1);
+        shutdown.cancel();
+        task.await.expect("the sampler stops");
     }
 }

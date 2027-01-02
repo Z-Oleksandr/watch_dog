@@ -7,7 +7,7 @@
 
 use std::fmt::Display;
 use std::io;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
 use log::{info, warn};
@@ -16,7 +16,7 @@ use tokio::time::{timeout, Instant};
 
 use crate::config;
 
-type ReadOnce<T> = Arc<dyn Fn() -> Result<T, String> + Send + Sync>;
+type ReadOnce<T> = Arc<Mutex<dyn FnMut() -> Result<T, String> + Send>>;
 
 /// A read that was started and has not been answered yet.
 struct RunningRead<T> {
@@ -35,14 +35,15 @@ pub struct BackgroundRead<T> {
 }
 
 impl<T: Clone + Send + 'static> BackgroundRead<T> {
-    /// `read` reads the source once and may block.
+    /// `read` reads the source once and may block. It may keep what it needs for
+    /// the next time, since it never runs twice at once.
     pub fn new<E: Display>(
         subject: &'static str,
-        read: impl Fn() -> Result<T, E> + Send + Sync + 'static,
+        mut read: impl FnMut() -> Result<T, E> + Send + 'static,
     ) -> Self {
         BackgroundRead {
             subject,
-            read: Arc::new(move || read().map_err(|e| e.to_string())),
+            read: Arc::new(Mutex::new(move || read().map_err(|e| e.to_string()))),
             running: None,
             latest: None,
             is_readable: true,
@@ -55,7 +56,10 @@ impl<T: Clone + Send + 'static> BackgroundRead<T> {
             return;
         }
         let read = Arc::clone(&self.read);
-        match run_detached(move || read()) {
+        match run_detached(move || {
+            let mut read = read.lock().unwrap_or_else(PoisonError::into_inner);
+            read()
+        }) {
             Ok(answer) => {
                 self.running = Some(RunningRead {
                     answer,
@@ -190,7 +194,7 @@ pub(crate) mod tests {
     }
 
     fn read_once(source: &mut BackgroundRead<u32>, read: fn() -> Result<u32, String>) {
-        source.read = Arc::new(read);
+        source.read = Arc::new(Mutex::new(read));
         source.start();
         answered(source);
     }
@@ -238,7 +242,7 @@ pub(crate) mod tests {
     async fn an_overdue_read_clears_the_reading_and_stays_the_only_one() {
         let mut source = reader(|| Ok(50));
         read_once(&mut source, || Ok(50));
-        source.read = Arc::new(never_return);
+        source.read = Arc::new(Mutex::new(never_return));
         source.start();
         let started = source.running.as_ref().map(|running| running.started);
 
