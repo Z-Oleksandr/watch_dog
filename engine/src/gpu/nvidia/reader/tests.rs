@@ -26,8 +26,8 @@ fn the_reader_takes_only_what_the_engine_passes() {
         &["help"],
         &["loads"],
         &["check", address],
-        &["loads", "/etc/passwd"],
-        &["loads", address, "0"],
+        &["processes", "/etc/passwd"],
+        &["processes", address, "0"],
     ] {
         assert_eq!(parsed(refused), None, "{refused:?}");
     }

@@ -6,6 +6,12 @@ use std::time::Duration;
 
 use log::warn;
 
+use super::PROCESS_INTERVAL;
+
+/// What an NVIDIA driver is asked for when it tells the use of the processes: the
+/// samples since the previous list.
+pub const SAMPLE_WINDOW: Duration = PROCESS_INTERVAL;
+
 /// How long the process that reads the NVIDIA GPUs stays after the last reading
 /// was asked for, but not before its first reading. Also how long it stays after the
 /// engine is gone if the driver holds it up. Longer than the time between two process
@@ -36,7 +42,8 @@ pub const QUICK_OPENING: Duration = Duration::from_millis(500);
 /// `nvml.h` warns of high readings then, while the GPU clears its ECC memory.
 pub const SETTLING_TIME: Duration = Duration::from_secs(3);
 
-/// Longest line accepted from the process that reads the NVIDIA GPUs.
+/// Longest line accepted from the process that reads the NVIDIA GPUs. A process
+/// takes about 15 bytes of it.
 pub const MAX_REPORT_BYTES: usize = 64 * 1024;
 
 /// Longest text from that process that is logged, in characters.

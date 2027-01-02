@@ -21,6 +21,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::{self, nvidia};
 
+mod process_use;
+
+pub use process_use::CardUse;
+
 /// Makes this program the reader when it comes first on the command line.
 pub const ARGUMENT: &str = "--read-nvidia";
 
@@ -33,6 +37,7 @@ pub enum Task {
     /// Load the library once, without touching a GPU.
     Check,
     Loads,
+    Processes,
 }
 
 impl Task {
@@ -40,11 +45,12 @@ impl Task {
         match self {
             Task::Check => "check",
             Task::Loads => "loads",
+            Task::Processes => "processes",
         }
     }
 
     fn from_name(name: &str) -> Option<Self> {
-        [Task::Check, Task::Loads]
+        [Task::Check, Task::Loads, Task::Processes]
             .into_iter()
             .find(|task| task.name() == name)
     }
@@ -117,6 +123,7 @@ fn run(task: Task, addresses: &[String]) -> Result<(), String> {
     match task {
         Task::Check => send(&Message::Reading(())).map_err(|e| e.to_string()),
         Task::Loads => report_loads(&nvml, addresses),
+        Task::Processes => process_use::report(&nvml, addresses),
     }
 }
 

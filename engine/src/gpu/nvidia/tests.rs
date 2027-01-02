@@ -1,4 +1,4 @@
-use std::fs;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -73,15 +73,17 @@ impl Drop for FakeDriver {
     }
 }
 
-/// One GPU with this load.
-pub fn detected(percent: u8) -> Detected<LoadReader, Infallible> {
+/// One GPU with this load, whose processes are told only if `tells_processes`.
+pub fn detected(percent: u8, tells_processes: bool) -> Detected<LoadReader, ProcessReader> {
     Detected {
         gpus: vec![Gpu::named("NVIDIA GeForce RTX 3060")],
         loads: Some(LoadReader {
             gpu_count: 1,
             feed: Feed::of(Some(vec![Some(Load(percent))])),
         }),
-        processes: None,
+        processes: tells_processes.then(|| ProcessReader {
+            feed: Feed::of(Some(vec![Some(CardUse::default())])),
+        }),
     }
 }
 
@@ -149,6 +151,35 @@ fn loads_keep_their_places_and_are_unknown_without_a_reading() {
     assert_eq!(read(None), vec![None, None]);
 }
 
+fn process_loads(cards: Vec<Option<CardUse>>) -> Option<ProcessLoads> {
+    ProcessReader {
+        feed: Feed::of(Some(cards)),
+    }
+    .read()
+}
+
+#[test]
+fn a_process_adds_up_over_the_gpus() {
+    let first = CardUse {
+        used: vec![(1, 60), (2, 5)],
+        unknown: vec![3],
+    };
+    let second = CardUse {
+        used: vec![(1, 90)],
+        unknown: vec![],
+    };
+    let loads = process_loads(vec![Some(first), Some(second)]).expect("both tell");
+    assert_eq!(loads.used, HashMap::from([(1, 150.0), (2, 5.0)]));
+    assert_eq!(loads.of(3), None);
+    assert_eq!(loads.of(4), Some(0.0));
+}
+
+#[test]
+fn no_process_is_known_while_one_gpu_does_not_tell() {
+    let telling = CardUse::default();
+    assert_eq!(process_loads(vec![Some(telling), None]), None);
+}
+
 #[test]
 fn old_readings_are_not_shown() {
     let read = |age| {
@@ -157,4 +188,20 @@ fn old_readings_are_not_shown() {
     };
     assert_eq!(read(1), vec![Some(7.0)]);
     assert_eq!(read(4), vec![None]);
+}
+
+#[test]
+fn a_use_above_100_percent_is_not_plausible() {
+    let card = |percent| CardUse {
+        used: vec![(1, 5), (2, percent)],
+        unknown: vec![],
+    };
+    assert!(card(100).is_plausible());
+    assert!(!card(101).is_plausible());
+}
+
+#[test]
+fn pids_are_not_trusted_inside_a_container() {
+    assert!(is_initial(Path::new("pid:[4026531836]")));
+    assert!(!is_initial(Path::new("pid:[4026532291]")));
 }
