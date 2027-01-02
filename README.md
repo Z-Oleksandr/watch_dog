@@ -5,7 +5,7 @@ The main idea is to be able to see the state of the server's system using any de
 
 The panel shows, live in the browser:
 
-- gauges for the CPU, the temperatures, the GPU (on macOS, and with an AMD card on Linux), the RAM, the network traffic, the storage with the temperature of each drive, and the battery if there is one. Select a heading with a number, for example "Storage", to see each of them;
+- gauges for the CPU, the temperatures, the GPU (on macOS, and with an AMD or NVIDIA card on Linux), the RAM, the network traffic, the storage with the temperature of each drive, and the battery if there is one. Select a heading with a number, for example "Storage", to see each of them;
 - the specifications of the machine;
 - a list of the heaviest processes, by CPU, GPU or RAM;
 - the output of running docker containers;
@@ -76,13 +76,14 @@ Note: the launcher makes the engine binary executable itself. If that fails (rea
 
 ### Engine configuration (optional)
 
-The engine reads three environment variables, all optional:
+The engine reads four environment variables, all optional:
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `WATCH_DOG_ADDR` | `0.0.0.0:8999` | Address the engine binds to. When started through the npm scripts it defaults to `127.0.0.1:8999`, since browsers reach it through the front panel's proxy. |
 | `WATCH_DOG_LOG` | `info` | Log verbosity: `off`, `error`, `warn`, `info`, `debug` or `trace`. `RUST_LOG` is honoured too. |
 | `WATCH_DOG_ALLOWED_ORIGINS` | none | Extra web origins that may connect, separated by commas, for example `https://panel.example.com`. Only needed in the cases [below](#reverse-proxies-and-other-origins). |
+| `WATCH_DOG_NVIDIA` | `on` | `off` makes the engine leave NVIDIA GPUs alone. Linux only. |
 
 The engine stops cleanly on `SIGINT` and `SIGTERM`, closing open browser connections with a proper close frame first, so `pm2 restart watch_dog` and `pm2 stop watch_dog` are safe.
 
@@ -154,7 +155,7 @@ On Linux, some batteries report neither charging nor discharging when a charge l
 
 ### GPU gauge
 
-The gauge below the temperature shows how busy the GPU is, refreshed every second. It appears on macOS and on Linux with an AMD GPU (`amdgpu` driver); with any other GPU, and on Windows, the panel has no GPU gauge. With several GPUs the gauge shows the busiest one; select the heading to see each of them. The number reads `--` while a GPU cannot be read.
+The gauge below the temperature shows how busy the GPU is, refreshed every second. It appears on macOS and on Linux with an AMD GPU (`amdgpu` driver) or an NVIDIA GPU (NVIDIA's own driver); with any other GPU, and on Windows, the panel has no GPU gauge. With several GPUs the gauge shows the busiest one; select the heading to see each of them. The number reads `--` while a GPU cannot be read.
 
 - macOS: the gauge shows the larger of the two values the system offers. Light work in short bursts reads high, by 20 points or more in our measurements. While another monitor or a second engine reads the GPU too, the gauge can jump or read up to about 20 points too low or, with long jobs, too high.
 - Linux: **support for AMD GPUs was written from the documentation of the driver and tested with simulated files only. It has never run on a real card.** Reports are welcome. The engine does not wake a sleeping GPU to read it and shows 0 % for it. An idle GPU that may go to sleep is read only about every 7 seconds, so new work can show up that much later. The gauge covers graphics and computing, not the encoding and decoding of video.

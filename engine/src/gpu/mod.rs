@@ -12,17 +12,40 @@ mod busy_time;
 
 #[cfg(any(target_os = "linux", all(unix, test)))]
 mod amd;
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "linux")]
+mod nvidia;
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 mod unsupported;
 
 #[cfg(target_os = "linux")]
-pub use amd::{detect, LoadReader, ProcessReader};
+pub use linux::{find, LoadReader, ProcessReader};
 #[cfg(target_os = "macos")]
-pub use macos::{detect, LoadReader, ProcessReader};
+pub use macos::{LoadReader, ProcessReader};
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-pub use unsupported::{detect, LoadReader, ProcessReader};
+pub use unsupported::{LoadReader, ProcessReader};
+
+#[cfg(target_os = "linux")]
+pub use nvidia::run_if_asked as run_reader_if_asked;
+
+/// Finds the GPUs whose load can be read.
+#[cfg(not(target_os = "linux"))]
+pub async fn find(
+    _tracker: &tokio_util::task::TaskTracker,
+    _shutdown: &tokio_util::sync::CancellationToken,
+) -> Detected {
+    #[cfg(target_os = "macos")]
+    use macos::detect;
+    #[cfg(not(target_os = "macos"))]
+    use unsupported::detect;
+
+    crate::background_read::ask("look for a GPU", detect)
+        .await
+        .unwrap_or_default()
+}
 
 /// Load per GPU in percent, 0 to 100. `None` for one that could not be read.
 pub type GpuLoads = Vec<Option<f32>>;
