@@ -3,6 +3,7 @@ use std::sync::Arc;
 use serde::Serialize;
 use tokio::sync::{watch, Notify};
 
+mod gpu_reads;
 mod memory;
 mod names;
 pub mod ranking;
@@ -15,6 +16,8 @@ pub mod sampler;
 pub enum ProcessOrder {
     Cpu,
     Ram,
+    /// Only offered where the GPU use of processes can be read.
+    Gpu,
 }
 
 impl ProcessOrder {
@@ -23,6 +26,7 @@ impl ProcessOrder {
         match message {
             0 => Some(Self::Cpu),
             1 => Some(Self::Ram),
+            2 => Some(Self::Gpu),
             _ => None,
         }
     }
@@ -41,6 +45,10 @@ pub struct ProcessSample {
     pub cpu: Option<f32>,
     /// MB (10⁶ bytes), see `memory::used_bytes` for what is counted.
     pub ram: Option<u64>,
+    /// Percent of one GPU's time, so a process using two full GPUs shows 200.
+    /// Left out where it cannot be read for any process.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gpu: Option<Option<f32>>,
     /// Seconds since the process started.
     pub run_time: Option<u64>,
 }
@@ -48,11 +56,13 @@ pub struct ProcessSample {
 impl ProcessSample {
     /// Whether the engine has no right to read the value this order ranks by.
     /// Without that right the start time is missing too, which tells it apart
-    /// from a value that is not there yet or does not exist.
+    /// from a value that is not there yet or does not exist. GPU use is readable
+    /// for every process or for none.
     fn is_unreadable(&self, order: ProcessOrder) -> bool {
         let is_value_missing = match order {
             ProcessOrder::Cpu => self.cpu.is_none(),
             ProcessOrder::Ram => self.ram.is_none(),
+            ProcessOrder::Gpu => false,
         };
         self.run_time.is_none() && is_value_missing
     }
@@ -81,20 +91,27 @@ struct ProcessList<'a> {
 pub struct ProcessFrames {
     by_cpu: Arc<str>,
     by_ram: Arc<str>,
+    by_gpu: Option<Arc<str>>,
 }
 
 impl ProcessFrames {
     pub fn build(samples: &[ProcessSample]) -> Result<Self, serde_json::Error> {
+        let has_gpu = samples.iter().any(|sample| sample.gpu.is_some());
         Ok(Self {
             by_cpu: serialize(samples, ProcessOrder::Cpu)?,
             by_ram: serialize(samples, ProcessOrder::Ram)?,
+            by_gpu: has_gpu
+                .then(|| serialize(samples, ProcessOrder::Gpu))
+                .transpose()?,
         })
     }
 
+    /// The list by GPU falls back to the one by CPU where GPU use is not read.
     pub fn in_order(&self, order: ProcessOrder) -> Arc<str> {
         match order {
             ProcessOrder::Cpu => Arc::clone(&self.by_cpu),
             ProcessOrder::Ram => Arc::clone(&self.by_ram),
+            ProcessOrder::Gpu => Arc::clone(self.by_gpu.as_ref().unwrap_or(&self.by_cpu)),
         }
     }
 }
@@ -174,6 +191,7 @@ pub(crate) mod tests {
             name: format!("process-{pid}"),
             cpu,
             ram,
+            gpu: None,
             run_time: Some(60),
         }
     }
@@ -213,6 +231,30 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_machine_with_a_gpu_sends_its_use_and_an_order_by_it() {
+        let using = |pid, gpu| ProcessSample {
+            gpu: Some(gpu),
+            ..sample(pid, Some(1.0), Some(1))
+        };
+        let frames = ProcessFrames::build(&[using(1, None), using(2, Some(61.3))])
+            .expect("the samples serialize");
+        let list = parsed(&frames, ProcessOrder::Gpu);
+        assert_eq!(
+            (&list["order"], &list["unreadable"]),
+            (&json!("gpu"), &json!(0))
+        );
+        assert_eq!(list["processes"][0]["gpu"], 61.3);
+        assert_eq!(list["processes"][1].get("gpu"), Some(&Value::Null));
+    }
+
+    #[test]
+    fn without_a_gpu_the_list_by_gpu_is_the_one_by_cpu() {
+        let frames =
+            ProcessFrames::build(&[sample(1, Some(1.0), Some(1))]).expect("the samples serialize");
+        assert_eq!(parsed(&frames, ProcessOrder::Gpu)["order"], "cpu");
+    }
+
+    #[test]
     fn the_total_counts_processes_beyond_the_listed_rows() {
         let samples: Vec<ProcessSample> = (1..=100)
             .map(|pid| sample(pid, Some(1.0), Some(1)))
@@ -247,14 +289,20 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn only_the_two_documented_orders_are_decoded() {
-        let decoded: Vec<Option<ProcessOrder>> = [0, 1, 2, u64::MAX]
+    fn only_the_documented_orders_are_decoded() {
+        let decoded: Vec<Option<ProcessOrder>> = [0, 1, 2, 3, u64::MAX]
             .into_iter()
             .map(ProcessOrder::from_message)
             .collect();
         assert_eq!(
             decoded,
-            vec![Some(ProcessOrder::Cpu), Some(ProcessOrder::Ram), None, None]
+            vec![
+                Some(ProcessOrder::Cpu),
+                Some(ProcessOrder::Ram),
+                Some(ProcessOrder::Gpu),
+                None,
+                None
+            ]
         );
     }
 }

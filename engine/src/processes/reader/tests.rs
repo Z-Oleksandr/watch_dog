@@ -1,4 +1,9 @@
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
+
 use super::*;
+use crate::background_read::tests::never_return;
+use crate::background_read::BackgroundRead;
 use crate::processes::tests::sample;
 
 const ENOUGH_READS: u32 = config::PROCESS_READS_BEFORE_CPU;
@@ -114,12 +119,69 @@ fn a_process_whose_name_cannot_be_read_keeps_the_known_one() {
 
 #[test]
 fn the_host_lists_this_test_with_its_memory() {
-    let samples = SystemReader::new().read();
+    let samples = SystemReader::new(None).read();
     let own = samples
         .iter()
         .find(|sample| sample.pid == std::process::id())
         .expect("the running test is a process");
     assert!(own.ram.is_some());
+}
+
+#[test]
+fn a_process_without_gpu_work_uses_zero() {
+    let mut samples = [sample(1, None, None), sample(2, None, None)];
+    add_gpu_use(&mut samples, Some(&ProcessLoads::from([(2, 61.3)])));
+    assert_eq!(
+        (samples[0].gpu, samples[1].gpu),
+        (Some(Some(0.0)), Some(Some(61.3)))
+    );
+}
+
+#[test]
+fn the_heaviest_by_gpu_are_renamed_too() {
+    let mut samples: Vec<ProcessSample> = (1..=100)
+        .map(|pid| ProcessSample {
+            gpu: Some(Some(0.0)),
+            ..sample(pid, Some(1.0), Some(1))
+        })
+        .collect();
+    samples.push(ProcessSample {
+        gpu: Some(Some(5.0)),
+        ..sample(101, Some(0.0), Some(0))
+    });
+    update_listed_names(&mut samples, |_| Some("renamed".to_string()));
+    assert_eq!(samples[100].name, "renamed");
+}
+
+#[test]
+fn a_gpu_read_that_never_returns_does_not_hold_up_the_list() {
+    static STARTED: AtomicU32 = AtomicU32::new(0);
+    fn hang() -> Result<Option<ProcessLoads>, String> {
+        STARTED.fetch_add(1, Ordering::SeqCst);
+        never_return()
+    }
+
+    let gpu = GpuReads::from_read(BackgroundRead::new("GPU", hang));
+    for _ in 0..3 {
+        let samples = SystemReader::new(Some(gpu.clone())).read();
+        assert!(!samples.is_empty());
+        assert!(samples.iter().all(|sample| sample.gpu == Some(None)));
+    }
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(STARTED.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_new_reader_does_not_show_gpu_use_from_before() {
+    let gpu = GpuReads::from_read(BackgroundRead::new("GPU", || {
+        Ok::<_, String>(Some(ProcessLoads::new()))
+    }));
+    gpu.start();
+    while gpu.latest().is_none() {
+        std::thread::yield_now();
+    }
+    let _reader = SystemReader::new(Some(gpu.clone()));
+    assert_eq!(gpu.latest(), None);
 }
 
 #[cfg(target_os = "linux")]
@@ -130,7 +192,7 @@ fn a_program_with_several_threads_is_listed_once() {
         .name("extra-thread".to_string())
         .spawn(move || released.recv())
         .expect("a thread starts");
-    let samples = SystemReader::new().read();
+    let samples = SystemReader::new(None).read();
     drop(release);
     thread
         .join()
@@ -170,7 +232,7 @@ mod with_a_real_process {
     #[test]
     fn a_busy_program_shows_its_cpu_and_the_name_it_changed_to() {
         let mut child = start("read line; exec yes");
-        let mut reader = SystemReader::new();
+        let mut reader = SystemReader::new(None);
         let waiting = find(&reader.read(), &child).expect("the script is listed");
         let input = child.stdin.as_mut().expect("the input is piped");
         input.write_all(b"\n").expect("the script reads a line");
@@ -191,7 +253,7 @@ mod with_a_real_process {
     #[test]
     fn an_ended_process_leaves_the_list() {
         let child = start("read line");
-        let mut reader = SystemReader::new();
+        let mut reader = SystemReader::new(None);
         let pid = child.id();
         assert!(find(&reader.read(), &child).is_some());
         stop(child);

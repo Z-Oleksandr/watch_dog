@@ -45,15 +45,20 @@ async fn main() -> ExitCode {
         .await
         .unwrap_or(false);
 
-    let (gpus, gpu_loads) = background_read::ask("look for a GPU", gpu::detect)
+    let gpu = background_read::ask("look for a GPU", gpu::detect)
         .await
         .unwrap_or_default();
+
+    let (gpus, has_process_gpu) = (gpu.gpus, gpu.processes.is_some());
 
     // The machine is enumerated once. Everything downstream indexes readings
     // against this snapshot, so it must not be rebuilt while the engine runs.
     // Probing reads sysfs and procfs (and queries every drive's sensor), so
     // it runs on the blocking pool like every other hardware read.
-    let probed = match tokio::task::spawn_blocking(move || topology::probe(has_battery, gpus)).await
+    let probed = match tokio::task::spawn_blocking(move || {
+        topology::probe(has_battery, gpus, has_process_gpu)
+    })
+    .await
     {
         Ok(probed) => probed,
         Err(e) => {
@@ -79,12 +84,12 @@ async fn main() -> ExitCode {
     let stats = sampler::spawn(
         Arc::clone(&topology),
         handles,
-        gpu_loads,
+        gpu.loads,
         &tracker,
         shutdown.clone(),
     );
 
-    let processes = processes::sampler::spawn(&tracker, shutdown.clone());
+    let processes = processes::sampler::spawn(gpu.processes, &tracker, shutdown.clone());
 
     let addr = config::bind_addr();
     let listener = match TcpListener::bind(&addr).await {

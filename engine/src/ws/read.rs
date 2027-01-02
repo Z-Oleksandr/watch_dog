@@ -126,16 +126,24 @@ async fn handle_text(
         "stop_container_output" => {
             streams.containers.stop(incoming.message as u32).await;
         }
-        "start_process_list" => match ProcessOrder::from_message(incoming.message) {
-            Some(order) => streams.processes.start(order),
-            None => warn!(
-                "Unknown process list order {} from {}",
-                incoming.message, addr
-            ),
-        },
+        "start_process_list" => {
+            match requested_order(incoming.message, ctx.topology.has_process_gpu) {
+                Some(order) => streams.processes.start(order),
+                None => warn!(
+                    "Unknown process list order {} from {}",
+                    incoming.message, addr
+                ),
+            }
+        }
         "stop_process_list" => streams.processes.stop(),
         other => warn!("Unknown message type {:?} from {}", other, addr),
     }
+}
+
+/// Decodes a requested order. One by GPU needs the GPU use of the processes.
+fn requested_order(message: u64, has_process_gpu: bool) -> Option<ProcessOrder> {
+    ProcessOrder::from_message(message)
+        .filter(|order| *order != ProcessOrder::Gpu || has_process_gpu)
 }
 
 async fn start_container_output(

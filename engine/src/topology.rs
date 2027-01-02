@@ -37,6 +37,10 @@ pub struct SystemData {
     /// The GPUs whose load can be read. Omitted when there is none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     gpus: Vec<Gpu>,
+    /// Whether the process list carries a `gpu` per process and can be ordered by
+    /// it. Omitted when it does not.
+    #[serde(skip_serializing_if = "is_false")]
+    has_process_gpu: bool,
 }
 
 /// Leaves a flag out of the payload while it is not set.
@@ -58,6 +62,8 @@ pub struct Topology {
     pub has_battery: bool,
     /// Number of GPUs the live readings carry a load for.
     pub gpu_count: usize,
+    /// Whether the GPU use of single processes can be read.
+    pub has_process_gpu: bool,
     /// `data_type` 0 payload, serialized once and shared by every connection.
     pub system_data_json: Arc<str>,
 }
@@ -90,13 +96,14 @@ impl fmt::Display for TopologyError {
 }
 
 /// Enumerates CPUs, memory, disks and temperature sensors exactly once.
-/// `has_battery` and `gpus` are looked up by the caller, because those calls may
+/// `has_battery` and the two GPU values are looked up by the caller, because those calls may
 /// hang.
 ///
 /// Performs blocking sysfs and procfs reads.
 pub fn probe(
     has_battery: bool,
     gpus: Vec<Gpu>,
+    has_process_gpu: bool,
 ) -> Result<(Topology, HardwareHandles), TopologyError> {
     let gpu_count = gpus.len();
     let system = System::new_with_specifics(
@@ -141,6 +148,7 @@ pub fn probe(
         disks_temp_warning: disk_temp_registry.warnings.clone(),
         has_battery,
         gpus,
+        has_process_gpu,
     };
 
     let system_data_json = match serde_json::to_string(&system_data) {
@@ -170,6 +178,7 @@ pub fn probe(
         disk_temp_registry,
         has_battery,
         gpu_count,
+        has_process_gpu,
         system_data_json: Arc::from(system_data_json.as_str()),
     };
 
@@ -198,6 +207,7 @@ mod tests {
             temp_sensors: Vec::new(),
             disks_temp_warning: Vec::new(),
             has_battery,
+            has_process_gpu: !gpus.is_empty(),
             gpus,
         };
         serde_json::to_string(&data).expect("system data serializes")
@@ -216,9 +226,9 @@ mod tests {
     #[test]
     fn gpus_are_announced_by_name() {
         let gpus = vec![Gpu::named("Apple M1 Max"), Gpu { name: None }];
-        assert!(
-            json_with(false, gpus).ends_with(r#""gpus":[{"name":"Apple M1 Max"},{"name":null}]}"#)
-        );
+        assert!(json_with(false, gpus).ends_with(
+            r#""gpus":[{"name":"Apple M1 Max"},{"name":null}],"has_process_gpu":true}"#
+        ));
     }
 
     #[test]
@@ -228,7 +238,8 @@ mod tests {
 
     #[test]
     fn only_the_selected_interfaces_of_this_machine_are_counted() {
-        let (topology, handles) = probe(false, Vec::new()).expect("the machine can be described");
+        let (topology, handles) =
+            probe(false, Vec::new(), false).expect("the machine can be described");
         assert_eq!(
             topology.counted_interfaces,
             counted_interfaces(handles.networks.keys())

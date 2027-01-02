@@ -6,15 +6,20 @@
 //!   is often 0 while another monitor is running.
 //! - The busy time of all clients loses the work of a program that closes its
 //!   command queues between two reads.
+//!
+//! What a single process uses is known from the busy time alone. While several
+//! programs use the GPU at once, macOS books the time in which their work
+//! overlaps on only one of them, so a process can have used more than it says.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::thread;
 use std::time::Instant;
 
-use gpu_registry::Accelerator;
+use gpu_registry::{Accelerator, Client};
 
 use super::busy_time::BusyTime;
-use super::{to_load, Gpu, GpuLoads};
+use super::{to_load, to_process_loads, Detected, Gpu, GpuLoads, ProcessLoads};
 use crate::config;
 
 /// A client of one GPU: the GPU's position and the client's registry ID.
@@ -22,27 +27,43 @@ type ClientKey = (usize, u64);
 
 /// Reads the load of every GPU found at startup.
 pub struct LoadReader {
-    accelerators: Vec<Accelerator>,
+    accelerators: Arc<Vec<Accelerator>>,
+    busy_time: BusyTime<ClientKey>,
+}
+
+/// Reads what every process uses of the GPUs found at startup.
+pub struct ProcessReader {
+    accelerators: Arc<Vec<Accelerator>>,
     busy_time: BusyTime<ClientKey>,
 }
 
 /// Finds the GPUs whose load can be read. Blocks.
-pub fn detect() -> (Vec<Gpu>, Option<LoadReader>) {
+pub fn detect() -> Detected {
     let accelerators: Vec<Accelerator> = gpu_registry::accelerators()
         .into_iter()
         .filter(is_readable)
         .collect();
-    let gpus: Vec<Gpu> = accelerators
+    if accelerators.is_empty() {
+        return Detected::default();
+    }
+    let gpus = accelerators
         .iter()
         .map(|accelerator| Gpu {
             name: accelerator.name(),
         })
         .collect();
-    let reader = (!gpus.is_empty()).then(|| LoadReader {
-        accelerators,
-        busy_time: BusyTime::new(),
-    });
-    (gpus, reader)
+    let accelerators = Arc::new(accelerators);
+    Detected {
+        gpus,
+        loads: Some(LoadReader {
+            accelerators: Arc::clone(&accelerators),
+            busy_time: BusyTime::new(),
+        }),
+        processes: Some(ProcessReader {
+            accelerators,
+            busy_time: BusyTime::new(),
+        }),
+    }
 }
 
 fn is_readable(accelerator: &Accelerator) -> bool {
@@ -77,7 +98,7 @@ impl LoadReader {
             .iter()
             .map(Accelerator::utilization)
             .collect();
-        let busy_shares = busy_ns_by_client(&self.accelerators)
+        let busy_shares = busy_ns_by_client(&self.accelerators, |_, _| {})
             .and_then(|busy_ns| self.busy_time.advance(Instant::now(), busy_ns))
             .map(|shares| total_by_gpu(&shares))
             .unwrap_or_default();
@@ -92,15 +113,40 @@ impl LoadReader {
     }
 }
 
-/// The busy time of every client of every GPU. `None` if a list of clients
+impl ProcessReader {
+    /// Reads every client once. `None` if there is no recent read to compare
+    /// with. Blocks.
+    pub fn read(&mut self) -> Result<Option<ProcessLoads>, String> {
+        let mut owners: HashMap<ClientKey, u32> = HashMap::new();
+        let busy_ns = busy_ns_by_client(&self.accelerators, |key, client| {
+            owners.extend(client.pid().map(|pid| (key, pid)));
+        })
+        .ok_or("the list of GPU clients kept changing")?;
+
+        let shares = self.busy_time.advance(Instant::now(), busy_ns);
+        Ok(shares.map(|shares| {
+            to_process_loads(shares.into_iter().filter_map(|(key, share)| {
+                let (position, _) = key;
+                Some(((position, *owners.get(&key)?), share))
+            }))
+        }))
+    }
+}
+
+/// The busy time of every client of every GPU, each of which is also shown to
+/// `visit`. `None` if a list of clients
 /// changed while it was read: a missing client would look new next time, and
 /// all it ever did would count as done just then.
-fn busy_ns_by_client(accelerators: &[Accelerator]) -> Option<HashMap<ClientKey, u64>> {
+fn busy_ns_by_client(
+    accelerators: &[Accelerator],
+    mut visit: impl FnMut(ClientKey, &Client),
+) -> Option<HashMap<ClientKey, u64>> {
     let mut busy_ns = HashMap::new();
     for (position, accelerator) in accelerators.iter().enumerate() {
         for client in accelerator.clients()? {
             if let (Some(id), Some(busy)) = (client.id(), client.busy_ns()) {
                 busy_ns.insert((position, id), busy);
+                visit((position, id), &client);
             }
         }
     }
@@ -139,8 +185,8 @@ mod tests {
 
     #[test]
     fn every_gpu_of_this_machine_has_a_load_at_its_first_read() {
-        let (gpus, reader) = detect();
-        let Some(mut reader) = reader else {
+        let Detected { gpus, loads, .. } = detect();
+        let Some(mut reader) = loads else {
             assert!(gpus.is_empty());
             return;
         };
@@ -150,5 +196,28 @@ mod tests {
             .iter()
             .flatten()
             .all(|load| (0.0..=100.0).contains(load)));
+    }
+
+    #[test]
+    fn the_processes_of_this_machine_have_a_load_from_the_second_read_on() {
+        let Detected {
+            gpus, processes, ..
+        } = detect();
+        let Some(mut reader) = processes else {
+            return;
+        };
+        let started = Instant::now();
+        let mut reads = Vec::new();
+        while reads.len() < 2 && started.elapsed() < config::GPU_BASELINE_LIMIT {
+            reads.extend(reader.read());
+            thread::sleep(config::GPU_FIRST_INTERVAL);
+        }
+        let limit = 100.0 * gpus.len() as f32;
+        assert_eq!(reads.first(), Some(&None));
+        let loads = reads
+            .pop()
+            .flatten()
+            .expect("the second read has a baseline");
+        assert!(loads.values().all(|load| (0.0..=limit).contains(load)));
     }
 }

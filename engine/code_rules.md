@@ -208,16 +208,16 @@ Every outbound message carries a numeric `data_type`:
 
 | `data_type` | Payload | Sent |
 | --- | --- | --- |
-| `0` | `SystemData` — CPUs, disks, RAM, temperature sensors, optional `disks_temp_warning`, `has_battery` and `gpus` (`{ name }` each, the name `null` when unknown) | First message of every connection |
+| `0` | `SystemData` — CPUs, disks, RAM, temperature sensors, optional `disks_temp_warning`, `has_battery`, `gpus` (`{ name }` each, the name `null` when unknown) and `has_process_gpu` | First message of every connection |
 | `1` | `SystemStats` — live readings, optional `disks_temperatures` (refreshed every `DISK_TEMP_INTERVAL`) `battery` (every `BATTERY_INTERVAL`) and `gpu_usage` | Every `STATS_INTERVAL` after `CLIENT_STREAM_DELAY` |
 | `2` | `SystemInfo` — host description, uptime, Docker version | Second message of every connection |
 | `3` | Log list | Reply to `get_log_list` |
 | `4` | Log data | Reply to `get_log_data` |
 | `5` | Container list | Reply to `get_containers` |
-| `6` | Process list — `order` (`cpu` or `ram`), `total` number of processes, how many of them are `unreadable` in this order, which are ranked last whatever they use, and up to `PROCESS_LIST_ROWS` `processes`, heaviest first, each with `pid`, `name`, `cpu`, `ram`, `run_time` | Every `PROCESS_INTERVAL` between `start_process_list` and `stop_process_list`, and at once when the order changes |
+| `6` | Process list — `order` (`cpu`, `ram` or `gpu`), `total` number of processes, how many of them are `unreadable` in this order, which are ranked last whatever they use, and up to `PROCESS_LIST_ROWS` `processes`, heaviest first, each with `pid`, `name`, `cpu`, `ram`, `run_time` and, with `has_process_gpu`, `gpu` | Every `PROCESS_INTERVAL` between `start_process_list` and `stop_process_list`, and at once when the order changes |
 | channel | `{ data_type: <channel>, log_line }` — container log line; the client chooses the channel, the front panel from 1000 upwards | While a container stream is active |
 
-Inbound messages are `{ "type": "<name>", "message": <u64> }` with types `start_log`, `get_log_list`, `get_log_data`, `get_containers`, `start_container_output`, `stop_container_output`, `start_process_list` (`0` by CPU, `1` by RAM; a second one changes the order), `stop_process_list`.
+Inbound messages are `{ "type": "<name>", "message": <u64> }` with types `start_log`, `get_log_list`, `get_log_data`, `get_containers`, `start_container_output`, `stop_container_output`, `start_process_list` (`0` by CPU, `1` by RAM, `2` by GPU, ignored without `has_process_gpu`; a second one changes the order), `stop_process_list`.
 
 The first process list arrives about 1.3 s after `start_process_list`, or at once if another client is already being served. A failed read is retried after `PROCESS_INTERVAL` with the warm-up reads before it, so a first list can take about 5.5 s. A client should wait longer than that before it concludes that the engine does not know the request.
 
@@ -353,6 +353,7 @@ Units are part of the wire contract and are consistent per field:
 | `temperatures`, `critical`, `disks_temperatures`, `disks_temp_warning` | °C |
 | `battery.percent` | percent of full charge |
 | `gpu_usage` | percent of one GPU's time, 0–100 |
+| `processes[].gpu` | percent of one GPU's time, above 100 only with several GPUs |
 | `uptime` | seconds |
 | `processes[].cpu` | percent of one core (200 = two full cores), `null` when unknown |
 | `processes[].ram` | MB (10⁶ bytes), `null` when unknown. Resident memory on Linux, working set on Windows, memory footprint on macOS (the value Activity Monitor shows) |
@@ -472,7 +473,7 @@ The engine uses the `log` facade with the minimal logger in `logging.rs`: timest
 
 ### Threat Model
 
-The engine exposes host telemetry to anyone who can reach its port. Accepted: read access to CPU/RAM/disk/network/temperature data, GPU models and load, host name, OS/kernel versions, process names with their PID, CPU, memory and run time, and Docker container names and logs for clients on the trusted LAN. Command lines, arguments, paths, environments and user names of processes are never sent, logged or kept by the engine's own code. On macOS `sysinfo` itself reads arguments and environments to find a process's name and drops them, and the engine reads the program's path for its file name only. **Not accepted**: any client gaining the ability to change the host, read arbitrary files, exhaust its resources, or reach it from outside the LAN by default.
+The engine exposes host telemetry to anyone who can reach its port. Accepted: read access to CPU/RAM/disk/network/temperature data, GPU models and load, host name, OS/kernel versions, process names with their PID, CPU, memory, GPU use and run time, and Docker container names and logs for clients on the trusted LAN. Command lines, arguments, paths, environments and user names of processes are never sent, logged or kept by the engine's own code. On macOS `sysinfo` itself reads arguments and environments to find a process's name and drops them, and the engine reads the program's path for its file name only. **Not accepted**: any client gaining the ability to change the host, read arbitrary files, exhaust its resources, or reach it from outside the LAN by default.
 
 ### Rules
 

@@ -202,7 +202,7 @@ async fn a_failing_read_is_retried_once_per_interval() {
 #[tokio::test(start_paused = true)]
 async fn shutdown_ends_the_idle_sampler() {
     let (tracker, shutdown) = (TaskTracker::new(), CancellationToken::new());
-    let _feed = spawn(&tracker, shutdown.clone());
+    let _feed = spawn(None, &tracker, shutdown.clone());
     sleep(Duration::from_secs(1)).await;
     shutdown.cancel();
     tracker.close();

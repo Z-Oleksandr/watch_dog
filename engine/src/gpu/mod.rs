@@ -3,6 +3,8 @@
 //! The GPUs are looked up once at startup and keep their positions. Reading them
 //! goes through their drivers, which may hang, so callers use `background_read`.
 
+use std::collections::HashMap;
+
 use serde::Serialize;
 
 #[cfg(any(target_os = "macos", test))]
@@ -16,10 +18,23 @@ mod platform;
 #[path = "unsupported.rs"]
 mod platform;
 
-pub use platform::{detect, LoadReader};
+pub use platform::{detect, LoadReader, ProcessReader};
 
 /// Load per GPU in percent, 0 to 100. `None` for one that could not be read.
 pub type GpuLoads = Vec<Option<f32>>;
+
+/// What the GPUs are used for, by PID: percent of one GPU's time, so a process
+/// that keeps two GPUs busy has 200. A process that is missing used none.
+pub type ProcessLoads = HashMap<u32, f32>;
+
+/// The GPUs of this machine and what reads them. Without a GPU that can be read
+/// the list is empty and there are no readers.
+#[derive(Default)]
+pub struct Detected {
+    pub gpus: Vec<Gpu>,
+    pub loads: Option<LoadReader>,
+    pub processes: Option<ProcessReader>,
+}
 
 /// One GPU as announced to the panel.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -41,7 +56,31 @@ impl Gpu {
 /// Limits a load to what a GPU can do, at the one decimal that is shown.
 #[cfg(any(target_os = "macos", test))]
 fn to_load(percent: f64) -> f32 {
-    ((percent.clamp(0.0, 100.0) * 10.0).round() / 10.0) as f32
+    one_decimal(percent.clamp(0.0, 100.0))
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn one_decimal(percent: f64) -> f32 {
+    ((percent * 10.0).round() / 10.0) as f32
+}
+
+/// Adds the shares of the GPUs up per process. Parts of one GPU's work can be
+/// counted over slightly different times, so no process gets more than all of
+/// it.
+#[cfg(any(target_os = "macos", test))]
+fn to_process_loads(shares: impl Iterator<Item = ((usize, u32), f64)>) -> ProcessLoads {
+    let mut by_gpu: HashMap<(usize, u32), f64> = HashMap::new();
+    for (gpu_and_pid, share) in shares {
+        *by_gpu.entry(gpu_and_pid).or_default() += share;
+    }
+    let mut totals: HashMap<u32, f64> = HashMap::new();
+    for ((_, pid), share) in by_gpu {
+        *totals.entry(pid).or_default() += share.min(100.0);
+    }
+    totals
+        .into_iter()
+        .map(|(pid, percent)| (pid, one_decimal(percent)))
+        .collect()
 }
 
 #[cfg(test)]
@@ -52,5 +91,28 @@ mod tests {
     fn a_load_has_one_decimal_and_stays_within_the_scale() {
         let loads: Vec<f32> = [41.749, 102.3, -1.0].into_iter().map(to_load).collect();
         assert_eq!(loads, vec![41.7, 100.0, 0.0]);
+    }
+
+    #[test]
+    fn a_process_adds_up_over_its_connections_and_gpus() {
+        let shares = [
+            ((0, 7), 20.02),
+            ((0, 7), 30.0),
+            ((1, 7), 60.0),
+            ((0, 8), 0.0),
+        ];
+        assert_eq!(
+            to_process_loads(shares.into_iter()),
+            HashMap::from([(7, 110.0), (8, 0.0)])
+        );
+    }
+
+    #[test]
+    fn a_process_gets_no_more_than_all_of_each_gpu() {
+        let shares = [((0, 7), 80.0), ((0, 7), 30.0), ((1, 7), 5.0)];
+        assert_eq!(
+            to_process_loads(shares.into_iter()),
+            HashMap::from([(7, 105.0)])
+        );
     }
 }

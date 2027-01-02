@@ -1,9 +1,12 @@
 //! Systems on which no GPU can be read.
 
-use super::{Gpu, GpuLoads};
+use super::{Detected, GpuLoads, ProcessLoads};
 
 /// Never created, since no GPU is found.
 pub enum LoadReader {}
+
+/// Never created, since no GPU is found.
+pub enum ProcessReader {}
 
 impl LoadReader {
     pub fn read(&mut self) -> Result<GpuLoads, String> {
@@ -11,7 +14,13 @@ impl LoadReader {
     }
 }
 
+impl ProcessReader {
+    pub fn read(&mut self) -> Result<Option<ProcessLoads>, String> {
+        match *self {}
+    }
+}
+
 /// Finds nothing, whatever is installed.
-pub fn detect() -> (Vec<Gpu>, Option<LoadReader>) {
-    (Vec::new(), None)
+pub fn detect() -> Detected {
+    Detected::default()
 }

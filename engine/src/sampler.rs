@@ -357,6 +357,7 @@ mod tests {
             disk_temp_registry: DiskTempRegistry::unavailable(),
             has_battery: battery.is_some(),
             gpu_count,
+            has_process_gpu: false,
             system_data_json: Arc::from("{}"),
         });
         let handles = HardwareHandles {
