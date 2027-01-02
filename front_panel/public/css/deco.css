@@ -113,21 +113,26 @@ body {
 
 .section {
     --section-space: 12px;
-    padding: var(--section-space) 10px;
+    --section-edge: 10px;
+    padding: var(--section-space) var(--section-edge);
     display: flex;
     flex-direction: column;
     gap: var(--section-space);
     scroll-padding-block: 24px;
     overflow-y: auto;
     overflow-x: hidden;
-    scrollbar-width: thin;
-    scrollbar-color: var(--brass-dark) transparent;
+    scrollbar-width: none;
+}
+
+/* Safari before 18.2 does not know scrollbar-width. */
+.section::-webkit-scrollbar {
+    display: none;
 }
 
 /*
- * Lies over the lower edge of a side column while there is more below it. It has
- * no height and takes back the gap before it, so the column keeps its length.
- * The offsets reach over the column's padding.
+ * Lies over the lower edge of a side column while there is more below it, in place
+ * of a scrollbar. It has no height and takes back the gap before it, so the column
+ * keeps its length. The offsets reach over the column's padding.
  */
 .more-below {
     position: sticky;
@@ -148,7 +153,7 @@ body {
 .more-below::before {
     content: "";
     position: absolute;
-    inset: auto -10px 0;
+    inset: auto calc(-1 * var(--section-edge)) 0;
     height: 20px;
     background: linear-gradient(transparent, var(--charcoal) 80%);
 }

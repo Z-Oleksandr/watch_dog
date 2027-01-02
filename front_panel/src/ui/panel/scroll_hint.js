@@ -2,8 +2,8 @@
 const MIN_HIDDEN_PX = 2;
 
 /**
- * Marks a scrolling column while there is more below its lower edge, since macOS
- * hides the scrollbar. The mark is decoration; deco.css draws it.
+ * Marks a scrolling column while there is more below its lower edge. It is the only
+ * sign of that, as the column shows no scrollbar. deco.css draws it.
  * @param {HTMLElement} column
  */
 export function attachScrollHint(column) {
