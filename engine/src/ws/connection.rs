@@ -57,7 +57,7 @@ pub async fn handle(raw_stream: TcpStream, addr: SocketAddr, ctx: Arc<AppContext
     // Subscribing before the static payloads go out means the sampler is
     // already running during the boot window, so the first frame this client
     // actually sees covers a full interval instead of being empty.
-    let receiver = ctx.stats.subscribe();
+    let receiver = ctx.stats.watch();
 
     ctx.tracker.spawn(read::run(
         read_half,

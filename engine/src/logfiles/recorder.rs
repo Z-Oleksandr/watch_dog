@@ -13,7 +13,7 @@ use tokio_util::task::TaskTracker;
 
 use crate::config;
 use crate::logfiles::ensure_dir;
-use crate::sampler::{StatsSender, StatsSnapshot};
+use crate::sampler::{StatsFeed, StatsSnapshot};
 
 #[derive(Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -90,7 +90,7 @@ impl Recorder {
     pub fn try_start(
         self: &Arc<Self>,
         duration_in_hours: u64,
-        stats: StatsSender,
+        stats: StatsFeed,
         tracker: &TaskTracker,
         shutdown: CancellationToken,
     ) {
@@ -116,7 +116,7 @@ impl Recorder {
     }
 }
 
-async fn run(duration_in_hours: u64, stats: StatsSender, shutdown: CancellationToken) {
+async fn run(duration_in_hours: u64, stats: StatsFeed, shutdown: CancellationToken) {
     if let Err(e) = ensure_dir(config::LOG_DIR) {
         error!(
             "Could not prepare the log directory {}: {}",
@@ -139,7 +139,7 @@ async fn run(duration_in_hours: u64, stats: StatsSender, shutdown: CancellationT
     let mut up_points: Vec<SeriesPoint<u64>> = Vec::new();
 
     let mut accumulator = Accumulator::default();
-    let mut receiver = stats.subscribe();
+    let mut receiver = stats.record();
 
     let ticks_per_sample = config::log_sample_every_n_ticks();
     let mut ticks_until_sample = ticks_per_sample;

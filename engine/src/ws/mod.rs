@@ -16,7 +16,7 @@ use crate::docker_mon::DockerMonitor;
 use crate::logfiles::recorder::Recorder;
 use crate::logfiles::LogIndex;
 use crate::processes::ProcessFeed;
-use crate::sampler::StatsSender;
+use crate::sampler::StatsFeed;
 use crate::system_info::SystemInfoTemplate;
 use crate::topology::Topology;
 use crate::ws::origin::OriginPolicy;
@@ -36,7 +36,7 @@ pub struct AppContext {
     pub topology: Arc<Topology>,
     pub info_template: Arc<SystemInfoTemplate>,
     pub docker: Arc<DockerMonitor>,
-    pub stats: StatsSender,
+    pub stats: StatsFeed,
     pub processes: Arc<ProcessFeed>,
     pub log_index: LogIndex,
     pub recorder: Arc<Recorder>,

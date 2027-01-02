@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use sysinfo::Components;
 use tokio::io::AsyncReadExt;
 use tokio::net::TcpListener;
-use tokio::sync::{broadcast, Semaphore};
+use tokio::sync::Semaphore;
 use tokio_tungstenite::client_async;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::header::ORIGIN;
@@ -20,6 +20,7 @@ use crate::logfiles;
 use crate::logfiles::recorder::Recorder;
 use crate::processes::tests::sample;
 use crate::processes::{ProcessFeed, ProcessFrames};
+use crate::sampler::StatsFeed;
 use crate::system_info::SystemInfoTemplate;
 use crate::temperatures::init_temp_sensors;
 use crate::topology::Topology;
@@ -44,6 +45,7 @@ async fn within_patience<T>(step: &str, future: impl Future<Output = T>) -> T {
 struct TestEngine {
     addr: SocketAddr,
     shutdown: CancellationToken,
+    stats: StatsFeed,
     processes: Arc<ProcessFeed>,
 }
 
@@ -54,7 +56,7 @@ impl TestEngine {
 
     async fn start_with(has_process_gpu: bool) -> Self {
         let docker = DockerMonitor::unavailable();
-        let (stats, _) = broadcast::channel(config::BROADCAST_CAPACITY);
+        let stats = StatsFeed::new();
         let shutdown = CancellationToken::new();
         let processes = Arc::new(ProcessFeed::new());
         let ctx = Arc::new(AppContext {
@@ -70,7 +72,7 @@ impl TestEngine {
             }),
             info_template: Arc::new(SystemInfoTemplate::probe(docker.version())),
             docker: Arc::new(docker),
-            stats,
+            stats: stats.clone(),
             processes: Arc::clone(&processes),
             log_index: logfiles::new_log_index(),
             recorder: Arc::new(Recorder::new()),
@@ -94,6 +96,7 @@ impl TestEngine {
         Self {
             addr,
             shutdown,
+            stats,
             processes,
         }
     }
@@ -188,6 +191,21 @@ async fn system_data_is_sent_first_and_system_info_second() {
     let first = next_data_type(&mut client).await;
     let second = next_data_type(&mut client).await;
     assert_eq!((first, second), (0, 2));
+}
+
+#[tokio::test]
+async fn a_client_counts_as_a_panel_until_it_leaves() {
+    let engine = TestEngine::start().await;
+    assert!(!engine.stats.has_panels());
+    let client = engine.connect().await;
+    assert!(engine.stats.has_panels());
+    drop(client);
+    within_patience("the panel to be gone", async {
+        while engine.stats.has_panels() {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    })
+    .await;
 }
 
 #[tokio::test]
