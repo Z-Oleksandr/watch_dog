@@ -769,6 +769,7 @@ module.exports = (env, argv) => {
 3. Dynamic `import()` for Chart.js and the 3D controls so the gauges render before three.js finishes downloading.
 4. `mode` is never hard-coded; scripts pass it.
 5. Scripts are minified with terser, set in `webpack.config.js` with two passes. webpack's own minifier, its default since 5.114, still gets fixes for broken output. `"..."` keeps webpack's own minimizers for `index.html` and the demo's stylesheets.
+6. `PageSourcesPlugin` (`scripts/page_sources.js`) writes `dist/sources.json` with the SHA-256 of every file of `src/` in the build. The launcher compares it with `src/` and says when the page has to be built again. Keep the name without a leading dot: the release workflow's artifact upload skips hidden files, and every release would then raise the message.
 
 ### Linting & Formatting
 
