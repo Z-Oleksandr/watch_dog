@@ -63,14 +63,9 @@ jobs:
             engine/target
           key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
-  # Releases ship Windows and macOS binaries, which have platform-specific dependencies.
-  # macOS also has code of its own that no other job compiles, so it is linted and tested there.
+  # Releases ship a Windows binary, which has platform-specific dependencies.
   engine-check:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
     timeout-minutes: 20
     defaults:
       run:
@@ -83,25 +78,8 @@ jobs:
       - name: Install the pinned toolchain
         run: rustup toolchain install
 
-      # libproc generates its bindings from the SDK headers, which it would
-      # otherwise only look for in the Command Line Tools.
-      - name: Locate the macOS SDK
-        if: runner.os == 'macOS'
-        run: |
-          sdk="$(xcrun --show-sdk-path)"
-          echo "SDKROOT=$sdk" >> "$GITHUB_ENV"
-
       - name: Check
-        if: runner.os != 'macOS'
         run: cargo check --locked --workspace --all-targets
-
-      - name: Clippy
-        if: runner.os == 'macOS'
-        run: cargo clippy --locked --workspace --all-targets -- -D warnings
-
-      - name: Test
-        if: runner.os == 'macOS'
-        run: cargo test --locked --workspace
 
   frontend:
     runs-on: ubuntu-latest
