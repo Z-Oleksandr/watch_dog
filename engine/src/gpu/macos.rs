@@ -25,6 +25,13 @@ use crate::config;
 /// A client of one GPU: the GPU's position and the client's registry ID.
 type ClientKey = (usize, u64);
 
+/// What one client has used so far, and of which process it is.
+struct ClientUse {
+    key: ClientKey,
+    pid: Option<u32>,
+    busy_ns: Option<u64>,
+}
+
 /// Reads the load of every GPU found at startup.
 pub struct LoadReader {
     accelerators: Arc<Vec<Accelerator>>,
@@ -98,8 +105,8 @@ impl LoadReader {
             .iter()
             .map(Accelerator::utilization)
             .collect();
-        let busy_shares = busy_ns_by_client(&self.accelerators, |_, _| {})
-            .and_then(|busy_ns| self.busy_time.advance(Instant::now(), busy_ns))
+        let busy_shares = read_clients(&self.accelerators, |_| None)
+            .and_then(|clients| self.busy_time.advance(Instant::now(), busy_times(&clients)))
             .map(|shares| total_by_gpu(&shares))
             .unwrap_or_default();
 
@@ -111,41 +118,56 @@ impl ProcessReader {
     /// Reads every client once. `None` if there is no recent read to compare
     /// with. Blocks.
     pub fn read(&mut self) -> Result<Option<ProcessLoads>, String> {
-        let mut owners: HashMap<ClientKey, u32> = HashMap::new();
-        let busy_ns = busy_ns_by_client(&self.accelerators, |key, client| {
-            owners.extend(client.pid().map(|pid| (key, pid)));
-        })
-        .ok_or("the list of GPU clients was cut short")?;
-
-        let shares = self.busy_time.advance(Instant::now(), busy_ns);
-        Ok(shares.map(|shares| ProcessLoads {
-            used: to_used(shares.into_iter().filter_map(|(key, share)| {
-                let (position, _) = key;
-                Some(((position, *owners.get(&key)?), share))
-            })),
-            ..ProcessLoads::default()
-        }))
+        let clients = read_clients(&self.accelerators, Client::pid)
+            .ok_or("the list of GPU clients was cut short")?;
+        let shares = self.busy_time.advance(Instant::now(), busy_times(&clients));
+        Ok(shares.map(|shares| loads_by_process(&clients, &shares)))
     }
 }
 
-/// The busy time of every client of every GPU, each of which is also shown to
-/// `visit`. A client whose program has just ended has no values and is left out.
-/// `None` if a list was cut short: a missing client would look new next time, and
-/// all it ever did would count as done just then.
-fn busy_ns_by_client(
+/// Every client of every GPU. `pid_of` tells the process, for who needs it. `None`
+/// if a list was cut short: a missing client would look new next time, and all it
+/// ever did would count as done just then.
+fn read_clients(
     accelerators: &[Accelerator],
-    mut visit: impl FnMut(ClientKey, &Client),
-) -> Option<HashMap<ClientKey, u64>> {
-    let mut busy_ns = HashMap::new();
+    pid_of: fn(&Client) -> Option<u32>,
+) -> Option<Vec<ClientUse>> {
+    let mut clients = Vec::new();
     for (position, accelerator) in accelerators.iter().enumerate() {
-        for client in accelerator.clients()? {
-            if let (Some(id), Some(busy)) = (client.id(), client.busy_ns()) {
-                busy_ns.insert((position, id), busy);
-                visit((position, id), &client);
-            }
-        }
+        clients.extend(accelerator.clients()?.iter().filter_map(|client| {
+            Some(ClientUse {
+                key: (position, client.id()?),
+                pid: pid_of(client),
+                busy_ns: client.busy_ns(),
+            })
+        }));
     }
-    Some(busy_ns)
+    Some(clients)
+}
+
+fn busy_times(clients: &[ClientUse]) -> HashMap<ClientKey, u64> {
+    clients
+        .iter()
+        .filter_map(|client| Some((client.key, client.busy_ns?)))
+        .collect()
+}
+
+/// A client without a busy time leaves the use of its process unknown. One whose
+/// program has just ended has no process either and is left out.
+fn loads_by_process(clients: &[ClientUse], shares: &HashMap<ClientKey, f64>) -> ProcessLoads {
+    let used = clients.iter().filter_map(|client| {
+        let (position, _) = client.key;
+        Some(((position, client.pid?), *shares.get(&client.key)?))
+    });
+    ProcessLoads {
+        used: to_used(used),
+        unaccounted: clients
+            .iter()
+            .filter(|client| client.busy_ns.is_none())
+            .filter_map(|client| client.pid)
+            .collect(),
+        ..ProcessLoads::default()
+    }
 }
 
 fn total_by_gpu(shares: &HashMap<ClientKey, f64>) -> HashMap<usize, f64> {
@@ -197,6 +219,29 @@ mod tests {
     fn clients_add_up_per_gpu() {
         let shares = HashMap::from([((0, 7), 10.0), ((0, 8), 30.0), ((1, 7), 5.0)]);
         assert_eq!(total_by_gpu(&shares), HashMap::from([(0, 40.0), (1, 5.0)]));
+    }
+
+    #[test]
+    fn every_process_has_what_its_own_clients_used() {
+        let client = |id, pid, busy_ns| ClientUse {
+            key: (0, id),
+            pid,
+            busy_ns,
+        };
+        let clients = [
+            client(7, Some(70), Some(1)),
+            client(8, Some(70), Some(1)),
+            client(9, Some(90), Some(1)),
+            client(10, Some(100), None),
+            client(11, None, None),
+        ];
+        assert_eq!(busy_times(&clients).len(), 3);
+        let shares = HashMap::from([((0, 7), 10.0), ((0, 8), 30.0), ((0, 9), 5.0)]);
+        let loads = loads_by_process(&clients, &shares);
+        assert_eq!(
+            [70, 90, 100, 110].map(|pid| loads.of(pid)),
+            [Some(40.0), Some(5.0), None, Some(0.0)]
+        );
     }
 
     #[test]
