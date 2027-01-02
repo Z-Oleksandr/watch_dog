@@ -195,7 +195,6 @@ async fn run(
         cached_temperatures = temperatures;
         cached_disk_temperatures = disk_temperatures;
 
-        // Started above, so a GPU normally answers while the rest is being read.
         if let Some(gpus) = &mut gpus {
             stats.gpu_usage = gpus
                 .latest()
@@ -227,7 +226,7 @@ async fn run(
 mod tests {
     use super::*;
     use std::collections::HashSet;
-    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
     use std::time::{Duration, Instant};
 
     use serde_json::{json, Value};
@@ -513,10 +512,14 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_gpu_is_read_only_while_there_is_a_client() {
         let reads = Arc::new(AtomicU32::new(0));
-        let counted = Arc::clone(&reads);
+        let is_hanging = Arc::new(AtomicBool::new(false));
+        let (counted, hangs) = (Arc::clone(&reads), Arc::clone(&is_hanging));
         let mut sampler = start_with_gpus(1, move || {
-            let reads = counted.fetch_add(1, Ordering::SeqCst) + 1;
-            Ok(vec![Some(reads as f32)])
+            counted.fetch_add(1, Ordering::SeqCst);
+            if hangs.load(Ordering::SeqCst) {
+                never_return()
+            }
+            Ok(vec![Some(50.0)])
         });
         next_loads(&mut sampler).await;
         let TestSampler {
@@ -532,10 +535,10 @@ mod tests {
         tokio::time::sleep(Duration::from_secs(600)).await;
         assert_eq!(reads.load(Ordering::SeqCst), reads_at_leaving);
 
+        is_hanging.store(true, Ordering::SeqCst);
         let mut frames = sender.subscribe();
         let first = frames.recv().await.expect("the sampler keeps running");
-        assert_eq!(first.stats.gpu_usage.len(), 1);
-        assert_ne!(first.stats.gpu_usage[0], Some(reads_at_leaving as f32));
+        assert_eq!(first.stats.gpu_usage, vec![None]);
         shutdown.cancel();
         task.await.expect("the sampler stops");
     }
