@@ -14,7 +14,7 @@ import { InfoDisplay } from "./ui/panel/info_display.js";
 import { Panel } from "./ui/panel/panel.js";
 import { attachScrollHint } from "./ui/panel/scroll_hint.js";
 import { PortalManager } from "./ui/portals/portal_manager.js";
-import { isMobile, prefersReducedMotion } from "./util/device.js";
+import { prefersReducedMotion } from "./util/device.js";
 import { log } from "./util/logger.js";
 import { getTheme } from "./util/theme.js";
 
@@ -69,8 +69,8 @@ async function main() {
 
     const info = new InfoDisplay(requireElement(".display"));
     const displayRoot = requireElement(".display_2");
-    const display = new Display(displayRoot, { isMobile: isMobile(), reducedMotion });
-    const processTable = new ProcessTable(displayRoot, display.fontSize);
+    const display = new Display(displayRoot, { reducedMotion });
+    const processTable = new ProcessTable(displayRoot);
     attachDisplayScroll(displayRoot, display, { isActive: () => !processTable.isShown });
 
     const panel = new Panel({

@@ -1,10 +1,9 @@
 /*
- * The live process list, which takes the place of the teleprinter's rows. It has
- * their font size, but never less than 12px: on a phone theirs is too small to
- * compare numbers.
+ * The live process list, which takes the place of the teleprinter's rows. Both get
+ * their font, size and line height from one rule in `deco.css`.
  */
 
-.display_2--processes .display2Row {
+.display_2--processes .display2Rows {
     display: none;
 }
 
@@ -22,10 +21,7 @@
     overscroll-behavior: contain;
     scroll-padding: 1.5em 0 0.5em;
     color: var(--process-dim);
-    font-family: ui-monospace, Menlo, Consolas, "DejaVu Sans Mono", monospace;
-    font-size: max(12px, var(--teleprinter-font-size));
     font-variant-numeric: tabular-nums;
-    line-height: 1.35;
 }
 
 .process-list[hidden] {

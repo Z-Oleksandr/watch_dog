@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PROCESS_ORDER } from "../../protocol/messages.js";
@@ -32,7 +34,7 @@ describe("ProcessTable", () => {
         root = document.createElement("section");
         document.body.replaceChildren(root);
         display = new Display(root, { reducedMotion: true });
-        table = new ProcessTable(root, display.fontSize);
+        table = new ProcessTable(root);
     });
     afterEach(() => vi.useRealTimers());
 
@@ -42,9 +44,37 @@ describe("ProcessTable", () => {
         expect(scroller().hidden).toBe(false);
     });
 
-    it("takes_the_font_size_of_the_teleprinter", () => {
-        const size = scroller().style.getPropertyValue("--teleprinter-font-size");
-        expect(size).toBe(display.fontSize);
+    describe("with the stylesheets", () => {
+        const styleOf = (selector) => getComputedStyle(root.querySelector(selector));
+        const textStyle = (selector) => {
+            const { fontFamily, fontSize, lineHeight } = styleOf(selector);
+            return { fontFamily, fontSize, lineHeight };
+        };
+
+        beforeEach(() => {
+            const styles = document.createElement("style");
+            styles.textContent = ["deco", "process_list"]
+                .map((name) => readFileSync(`public/css/${name}.css`, "utf8"))
+                .join("");
+            root.append(styles);
+        });
+
+        it.each([".display2Rows", ".display2Row"])("has_the_text_style_of_%s", (selector) => {
+            expect(textStyle(".process-list")).toEqual(textStyle(selector));
+            expect(textStyle(selector)).toMatchObject({ fontSize: "12px", lineHeight: "16.2px" });
+        });
+
+        it("has_the_weight_of_the_lines_in_its_cells", () => {
+            expect(styleOf(".process-list td").fontWeight).toBe("500");
+            expect(styleOf(".display2Row").fontWeight).toBe("500");
+        });
+
+        it("takes_the_whole_place_of_the_lines", () => {
+            table.open(PROCESS_ORDER.CPU);
+            expect(styleOf(".display2Rows").display).toBe("none");
+            table.close();
+            expect(styleOf(".display2Rows").display).toBe("flex");
+        });
     });
 
     it("covers_the_lines_only_while_it_is_open", () => {

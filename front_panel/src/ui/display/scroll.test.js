@@ -25,13 +25,22 @@ describe("attachDisplayScroll", () => {
 
     beforeEach(() => {
         root = document.createElement("section");
-        display = { fontSize: "14px", scrollUp: vi.fn(), scrollDown: vi.fn() };
+        display = { rowHeight: 20, scrollUp: vi.fn(), scrollDown: vi.fn() };
         isActive = true;
         attachDisplayScroll(root, display, { isActive: () => isActive });
     });
 
     it("turns_the_wheel_into_lines", () => {
         expect(wheel(56).defaultPrevented).toBe(true);
+        expect(display.scrollDown).toHaveBeenCalledTimes(2);
+    });
+
+    it("scrolls_once_the_row_height_is_known", () => {
+        display.rowHeight = NaN;
+        wheel(20);
+        expect(display.scrollDown).not.toHaveBeenCalled();
+        display.rowHeight = 20;
+        wheel(36);
         expect(display.scrollDown).toHaveBeenCalledTimes(2);
     });
 

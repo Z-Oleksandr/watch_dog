@@ -901,6 +901,10 @@ What remains, ordered by value:
   differ, which keeps the scroll position; scrolling is the browser's own.
 - `LineBuffer` holds everything the teleprinter shows. `Display` changes it and
   then renders, and never reads text back from its rows.
+- The teleprinter's lines and the process list get their font, size and line height
+  from one rule in `deco.css`. `Display` reads the row height from there and counts
+  the rows that fit; the list of rows is exactly as high as they are, so a wrapped
+  line never leaves half a row at the top.
 - `__DEV__` gates the query-string mocks, the `?ws=` endpoint override and the
   `window.__watchdog` hook used by headless checks; none exist in production.
 - `__DEMO__` gates the simulated engine; it is true only in `build:demo`,

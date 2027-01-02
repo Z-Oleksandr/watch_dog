@@ -3,13 +3,25 @@
 This is a system resources monitoring app, developed primarily for headless servers.
 The main idea is to be able to see the state of the server's system using any device connected to the local network.
 
+The panel shows, live in the browser:
+
+- gauges for the CPU, the temperatures, the GPU (on macOS, and with an AMD card on Linux), the RAM, the network traffic, the storage with the temperature of each drive, and the battery if there is one. Select a heading with a number, for example "Storage", to see each of them;
+- the specifications of the machine;
+- a list of the heaviest processes, by CPU, GPU or RAM;
+- the output of running docker containers;
+- recordings of CPU, RAM and network over hours or days, as charts.
+
 ## Check out a demo [here](https://theblog.sbmedia.dev/watch_dog/)!
+
+![The dashboard: gauges for CPU, temperature and GPU on the left, RAM and network at the top, storage on the right, and in the middle the specifications, the process list on the teleprinter and the switches and buttons](docs/dashboard.png)
+
+*The dashboard with the process list open. All data in the picture is simulated.*
 
 ## How to run:
 
 ### Prerequisites:
 
--   You need to have node and npm installed in order to run the front-end of the app.
+-   You need to have Node.js 22 or newer and npm installed in order to run the front-end of the app.
 
 ### Steps (from a release, recommended):
 
@@ -41,7 +53,7 @@ And that is basically it, **however** that is more of a test run. In order to fu
 3. Choose a process manager, which will allow the app to run in the background, for example pm2 (a process manager for Node.js apps)
 4. Execute `npm install -g pm2`
 5. Move to front_panel dir `cd front_panel/`
-6. Execute `npm ci --omit=dev` (from a release) or `npm install && npm run build` (from source)
+6. Execute `npm ci --omit=dev` (from a release) or `npm ci && npm run build` (from source)
 7. Start the app `pm2 start npm --name watch_dog -- run watch_dog`
 8. If you have firewall enabled, allow access at port 9000: `ufw allow 9000`. The browser talks to the engine through the front panel (`/ws`), so port 8999 stays closed; the launcher binds the engine to `127.0.0.1` only.
 9. Now you can access the app from any device in your local network at `http://<server-private-ip>:9000`
@@ -93,12 +105,6 @@ If your own page is refused, the panel stays closed, the teleprinter keeps print
 
 Each storage gauge shows its drive's temperature above the needle hub, refreshed every 30 seconds. When there are several disks, the summary gauge shows the average, or the hottest drive that is over its limit. The number turns red at a threshold that depends on the drive type:
 
-To activate:
-`sudo modprobe drivetemp && echo drivetemp | sudo tee /etc/modules-load.d/drivetemp.conf`
-
-To undo: 
-`sudo rm /etc/modules-load.d/drivetemp.conf && sudo modprobe -r drivetemp`
-
 | Drive | Red from |
 | --- | --- |
 | Spinning disk (HDD) | 55 °C |
@@ -111,7 +117,7 @@ A disk on LVM, LUKS or software RAID shows the hottest drive beneath it, against
 - macOS (Apple silicon): the internal SSD's temperature (the `NAND` sensor, also shown in the Temperature section as "SSD") is shown on the system disk. External drives show no temperature.
 - Windows: not supported yet.
 - NVMe drives work out of the box on kernel 5.5 or newer.
-- SATA drives need the `drivetemp` kernel module (setup step 2 above). The engine logs a hint at startup for every SATA drive without a sensor. After loading the module, restart the engine (`pm2 restart watch_dog`), since sensors are detected once at startup.
+- SATA drives need the `drivetemp` kernel module (setup step 2 above). To undo that step: `sudo rm /etc/modules-load.d/drivetemp.conf && sudo modprobe -r drivetemp`. The engine logs a hint at startup for every SATA drive without a sensor. After loading the module, restart the engine (`pm2 restart watch_dog`), since sensors are detected once at startup.
 - Reading a SATA drive's temperature sends it a SMART command, which on some HDDs resets the spin-down timer. Drives are only read while a panel is open, so disks can still spin down when nobody is watching.
 - ZFS datasets and network shares have no single drive behind them and show no temperature.
 
@@ -134,9 +140,11 @@ Recordings contain the same totals, so a recording made by an older version can 
 
 ### Docker log windows
 
-"docker log" opens a window that follows the output of a running container. Drag it by its title, and resize it at the right edge, the bottom edge or the lower right corner; with the corner focused, the arrow keys do the same. `_` minimizes it to the bottom of the screen. A window stays in place while the page scrolls, and always inside the browser window.
+A window follows the output of a running container; [the manual](#follow-the-output-of-a-container) says how to open one. Drag it by its title, and resize it at the right edge, the bottom edge or the lower right corner; with the corner focused, the arrow keys do the same. `_` minimizes it to the bottom of the screen. A window stays in place while the page scrolls, and always inside the browser window.
 
 It follows new lines only while it is scrolled to the end, so scroll up to read in peace. It keeps the last 500 lines. Selecting a container that already has a window brings that window to the front. After a lost connection or a restart of the container, select it again to go on. The engine sends the last 100 lines then, so if more were written meanwhile, the older ones are missing.
+
+On Linux the user that runs the engine must be in the `docker` group. That gives the user the same power as root, so it is your choice; everything else works without it. Docker is looked for once, when the engine starts: if `DOCKER` in the specifications shows `false` although it is running, check the group and restart the engine. A new group counts only after the user has logged in again, and under pm2 only after `pm2 kill` and a new start of the app.
 
 ### Battery gauge
 
@@ -171,7 +179,7 @@ That's it - the process of recording logs has started.
 -   You can choose a previously created log file and display the data as a diagram.
 
 1. Press `get chart` button
-2. Using `+` and `-` buttons select the number of the log, which you want to display
+2. Using `+` and `-` buttons select the number of the log, which you want to display (`-` at the first one offers to cancel)
 3. Press `accept` button
 4. Press `show chart` button
 
@@ -179,7 +187,7 @@ That's it - a visual representation of the chosen log will be displayed.
 
 ### Display latest log on a chart
 
--   You can use a shortcut and directly display the latest available log. If a logging process is in progress - the state at the moment of request, of the log, which is being created, will be displayed. The logging process will continue nonetheless.
+-   You can use a shortcut and directly display the latest available log. If a logging process is in progress, the log which is being created is displayed up to the last full minute. It appears about a minute after the start. The logging process will continue nonetheless.
 
 1. Flip the `ext buttons` toggle switch
 2. Press `latest log` button
@@ -205,9 +213,26 @@ The list holds the 40 heaviest processes and can be scrolled with the mouse whee
 
 The engine reads the processes only while somebody has the list open. Anyone who can open the panel can see the names of the running processes. Command lines, paths and user names are never sent.
 
+### Follow the output of a container
+
+1. Flip the `functions` toggle switch
+2. Press the `docker log` button
+3. Using `+` and `-` buttons select the number of the container
+4. Press `select` button (to cancel flip the `functions` toggle switch)
+
+A window with the output opens. What it can do is described under [Docker log windows](#docker-log-windows).
+
 ### Scrolling
 
--   Display2 can be scrolled using mouse wheel or by touch. Additionaly under `ext buttons` scrolling with buttons can be enabled.
+-   The teleprinter can be scrolled using mouse wheel or by touch. Additionally, the `ext buttons` toggle switch turns two buttons into `scroll up` and `scroll down`.
+
+### Other controls
+
+While `functions` and `ext buttons` are off, the buttons are `get chart`, `clear D2` and `reset WS`.
+
+- `clear D2` empties the teleprinter.
+- `reset WS` closes the connection to the engine and opens a new one.
+- `net_g test` moves the needles of both network gauges, to check them. Flip it back to see the real traffic.
 
 ## Development
 
@@ -221,7 +246,7 @@ From `front_panel/`:
 
 ## Website demo
 
-`npm run build:demo` (from `front_panel/`) builds a self-contained demo of the panel into `front_panel/dist_demo/`. The engine is simulated in the visitor's browser: the panel talks to an in-page stand-in that speaks the exact engine protocol, so every gauge, the specifications plaque, recordings and charts, logging, the process list and Docker log portals all work without a server process, WebSocket or host access. Each visitor gets their own simulated machine.
+`npm run build:demo` (from `front_panel/`) builds a self-contained demo of the panel into `front_panel/dist_demo/`. The engine is simulated in the visitor's browser: the panel talks to an in-page stand-in that speaks the exact engine protocol, so every gauge, the specifications plaque, recordings and charts, logging, the process list and Docker log portals all work without a server process, WebSocket or host access. Each visitor gets their own simulated machine. It is a server without a battery, so the battery gauge is not part of the demo.
 
 ```
 npm ci

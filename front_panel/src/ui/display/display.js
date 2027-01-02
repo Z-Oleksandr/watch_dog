@@ -4,10 +4,6 @@ import { LineBuffer } from "./buffer.js";
 const MAX_LINE_CHARS = 80;
 const SPLIT_AT = 50;
 const CHAR_INTERVAL_MS = 12;
-/** Row height in font sizes. */
-const LINE_HEIGHT_FACTOR = 1.65;
-const FONT_PX_DESKTOP = 12;
-const FONT_PX_MOBILE = 9;
 const FALLBACK_ROWS = 8;
 const MAX_QUEUE = 100;
 
@@ -30,9 +26,13 @@ function contentHeight(element) {
  * change of height combine freely. Writes are serialized through one queue,
  * which waits while a line is typed or a choice is pending. Reduced-motion
  * users get lines set at once.
+ *
+ * The stylesheet decides how high a row is. Safari may run this before the
+ * stylesheet is there, so the rows are also counted again when their list
+ * changes its height.
  */
 export class Display {
-    #root;
+    #list;
     #rows = [];
     #shown = [];
     #buffer;
@@ -40,18 +40,18 @@ export class Display {
     #isPending = false;
     #typingTimer = null;
     #reducedMotion;
-    #fontPx;
     #resizeObserver = null;
 
     /**
      * @param {HTMLElement} root
-     * @param {{ isMobile?: boolean, reducedMotion?: boolean }} [options]
+     * @param {{ reducedMotion?: boolean }} [options]
      */
-    constructor(root, { isMobile = false, reducedMotion = false } = {}) {
-        this.#root = root;
+    constructor(root, { reducedMotion = false } = {}) {
         this.#reducedMotion = reducedMotion;
-        this.#fontPx = isMobile ? FONT_PX_MOBILE : FONT_PX_DESKTOP;
-        const rowCount = this.#rowsIn(contentHeight(root)) ?? FALLBACK_ROWS;
+        this.#list = document.createElement("div");
+        this.#list.className = "display2Rows";
+        root.appendChild(this.#list);
+        const rowCount = this.#rowsIn(this.#heightForRows(root)) ?? FALLBACK_ROWS;
         this.#buffer = new LineBuffer(rowCount);
 
         root.setAttribute("role", "log");
@@ -59,10 +59,9 @@ export class Display {
         this.#setRowCount(rowCount);
 
         if (globalThis.ResizeObserver) {
-            this.#resizeObserver = new ResizeObserver(([entry]) =>
-                this.resize(entry.contentRect.height)
-            );
+            this.#resizeObserver = new ResizeObserver(() => this.resize(this.#heightForRows(root)));
             this.#resizeObserver.observe(root);
+            this.#resizeObserver.observe(this.#list);
         }
     }
 
@@ -70,12 +69,9 @@ export class Display {
         return this.#rows.length;
     }
 
-    get fontSize() {
-        return `${this.#fontPx}px`;
-    }
-
-    get #rowPx() {
-        return LINE_HEIGHT_FACTOR * this.#fontPx;
+    /** In pixels, NaN without a stylesheet. */
+    get rowHeight() {
+        return parseFloat(getComputedStyle(this.#list).lineHeight);
     }
 
     /** Whether a choice is being edited, or waits for the lines before it to be typed. */
@@ -144,9 +140,9 @@ export class Display {
     }
 
     /**
-     * Fits the rows to a new content height. Lines, a pending choice, typing
+     * Fits the rows to a new height. Lines, a pending choice, typing
      * and the scroll position carry over.
-     * @param {number} height  Height inside the padding, in pixels.
+     * @param {number} height  Height for the rows, in pixels.
      */
     resize(height) {
         const rowCount = this.#rowsIn(height);
@@ -172,20 +168,28 @@ export class Display {
         }
         this.clear();
         this.#setRowCount(0);
+        this.#list.remove();
     }
 
     /** Whether wrapped lines push the first row out of the display. */
     #isTopHidden() {
         const top = this.#rows[0]?.getBoundingClientRect().top;
-        return top < this.#root.getBoundingClientRect().top;
+        return top < this.#list.getBoundingClientRect().top;
     }
 
-    /** @returns {number | null} null for an element that is not laid out */
+    /** Height of the content without the gap above the first row. */
+    #heightForRows(root) {
+        const { marginTop } = getComputedStyle(this.#list);
+        return contentHeight(root) - (parseFloat(marginTop) || 0);
+    }
+
+    /** @returns {number | null} null for an element that is not laid out or has no stylesheet */
     #rowsIn(height) {
-        if (!(height > 0)) {
+        const { rowHeight } = this;
+        if (!(height > 0 && rowHeight > 0)) {
             return null;
         }
-        return Math.max(1, Math.floor(height / this.#rowPx));
+        return Math.max(1, Math.floor(height / rowHeight));
     }
 
     #setRowCount(count) {
@@ -197,13 +201,12 @@ export class Display {
         while (this.#rows.length < count) {
             const row = document.createElement("p");
             row.className = "display2Row";
-            row.style.fontSize = this.fontSize;
-            row.style.lineHeight = `${this.#rowPx}px`;
             fragment.appendChild(row);
             this.#rows.push(row);
             this.#shown.push("");
         }
-        this.#root.appendChild(fragment);
+        this.#list.appendChild(fragment);
+        this.#list.style.setProperty("--rows", count);
     }
 
     #queuedChoice() {
