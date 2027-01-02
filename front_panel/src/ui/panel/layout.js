@@ -15,8 +15,8 @@ const round = (v) => Math.round(v);
 /** What GPU names start with and a dial has no room for. */
 const GPU_MAKER = /^(?:AMD|Apple|Intel|NVIDIA)\s+(?:(?:GeForce|Radeon)\s+)?/i;
 
-function shorten(label, maxChars = MAX_LABEL_CHARS) {
-    return label.length > maxChars ? `${label.slice(0, maxChars - 1)}…` : label;
+function shorten(label) {
+    return label.length > MAX_LABEL_CHARS ? `${label.slice(0, MAX_LABEL_CHARS - 1)}…` : label;
 }
 
 /** Splits `total` CPU threads into `clusters` near-equal groups. */
@@ -109,22 +109,16 @@ export function tempClusterOptions(groups) {
 }
 
 /**
- * A label per GPU: the model without its maker, with the GPU's number when
- * several are the same, or only the number when the model is unknown.
+ * A label per GPU: the model without its maker, or the GPU's number when the
+ * model is unknown or does not tell it apart from the others.
  * @param {Array<{ name: string | null }>} gpus
  * @returns {string[]}
  */
 export function gpuLabels(gpus) {
     const models = gpus.map(({ name }) => (name ?? "").trim().replace(GPU_MAKER, ""));
     return models.map((model, i) => {
-        if (model === "") {
-            return `GPU ${i}`;
-        }
-        if (models.filter((other) => other === model).length === 1) {
-            return shorten(model);
-        }
-        const number = ` #${i}`;
-        return shorten(model, MAX_LABEL_CHARS - number.length) + number;
+        const isUnique = models.filter((other) => other === model).length === 1;
+        return model !== "" && isUnique ? shorten(model) : `GPU ${i}`;
     });
 }
 

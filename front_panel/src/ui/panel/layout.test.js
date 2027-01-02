@@ -49,18 +49,16 @@ describe("gpuLabels", () => {
     });
 
     it("numbers_equal_and_unknown_models_by_position", () => {
-        expect(labels("NVIDIA A100", null, "NVIDIA A100", " ")).toEqual([
-            "A100 #0",
+        expect(labels("NVIDIA A100", null, "NVIDIA A100", "Apple M1 Max")).toEqual([
+            "GPU 0",
             "GPU 1",
-            "A100 #2",
-            "GPU 3",
+            "GPU 2",
+            "M1 Max",
         ]);
     });
 
-    it("keeps_every_label_within_14_characters_and_its_number", () => {
-        const long = "NVIDIA RTX PRO 6000 Blackwell Server Edition";
-        expect(labels(long)).toEqual(["RTX PRO 6000 …"]);
-        expect(labels(long, long)).toEqual(["RTX PRO 60… #0", "RTX PRO 60… #1"]);
+    it("keeps_every_label_within_14_characters", () => {
+        expect(labels("NVIDIA RTX PRO 6000 Blackwell Server Edition")).toEqual(["RTX PRO 6000 …"]);
     });
 });
 
