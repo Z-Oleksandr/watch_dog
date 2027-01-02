@@ -11,6 +11,7 @@ import { Display } from "../src/ui/display/display.js";
 import { ProcessTable } from "../src/ui/display/process_table.js";
 
 const ROWS = 30;
+const ROW_PX = 20;
 
 class FakeLabel {
     text = null;
@@ -58,12 +59,13 @@ export function createFakePanel() {
     const root = document.createElement("section");
     document.body.replaceChildren(root);
     const display = new Display(root, { reducedMotion: true });
-    display.resize(ROWS * 24);
+    root.querySelector(".display2Rows").style.lineHeight = `${ROW_PX}px`;
+    display.resize(ROWS * ROW_PX);
     const transport = new FakeTransport();
     const ctx = {
         transport,
         display,
-        processTable: new ProcessTable(root, display.fontSize),
+        processTable: new ProcessTable(root),
         stores: createStores(),
         streams: new StreamRegistry(),
         portals: { show: vi.fn() },

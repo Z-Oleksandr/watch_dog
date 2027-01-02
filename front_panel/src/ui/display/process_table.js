@@ -73,9 +73,8 @@ export class ProcessTable {
 
     /**
      * @param {HTMLElement} root  The teleprinter.
-     * @param {string} fontSize  The size of its text, as a CSS length.
      */
-    constructor(root, fontSize) {
+    constructor(root) {
         this.#root = root;
         this.#headers = COLUMNS.map(({ key, title, hint = "" }) => {
             const header = createElement("th", `process-list__${key}`);
@@ -103,7 +102,6 @@ export class ProcessTable {
         this.#waiting = createElement("p", "process-list__waiting");
 
         this.#scroller = createElement("div", "process-list");
-        this.#scroller.style.setProperty("--teleprinter-font-size", fontSize);
         this.#scroller.tabIndex = 0;
         this.#scroller.hidden = true;
         this.#scroller.setAttribute("role", "region");

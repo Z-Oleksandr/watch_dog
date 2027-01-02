@@ -502,14 +502,35 @@ body {
     justify-content: flex-end;
 }
 
-/* `display.js` sets the font size and the row height, which decide how many rows fit. */
-.display2Row {
-    color: var(--phosphor);
-    text-shadow: 0 0 5px color-mix(in srgb, var(--phosphor) 45%, transparent);
-    font-family: orbitron;
-    padding: 0 2.69px;
-    margin: 0;
+/* The teleprinter's text and the process list that takes its place look the same. */
+.display2Rows,
+.process-list {
+    font-family: ui-monospace, Menlo, Consolas, "DejaVu Sans Mono", monospace;
+    font-size: 12px;
+    line-height: 1.35;
+}
+
+/*
+ * Exactly as high as its rows, so that a line never leaves at the top by half.
+ * The margin keeps the first row clear of the plaque's title tab.
+ */
+.display2Rows {
+    display: flex;
     flex: none;
+    flex-direction: column;
+    justify-content: flex-end;
+    height: calc(var(--rows) * 1lh);
+    margin: 5px 0 auto;
+    overflow: clip;
+    color: var(--phosphor);
+    font-weight: 500;
+}
+
+.display2Row {
+    flex: none;
+    margin: 0;
+    padding: 0 2.69px;
+    overflow-wrap: anywhere;
 }
 
 /*

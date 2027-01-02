@@ -190,11 +190,27 @@ describe("Display", () => {
         });
     });
 
+    it("keeps_the_fallback_rows_without_a_stylesheet", () => {
+        const display = make();
+        display.resize(1000);
+        expect(display.rowCount).toBe(8);
+    });
+
     describe("row count", () => {
-        const ROW_PX = 12 * 1.65;
+        const ROW_PX = 16.2;
         const SLACK_PX = 1;
         const heightOf = (count) => count * ROW_PX + SLACK_PX;
         const filled = (display) => rows(display).filter((t) => t !== "");
+        const styles = document.createElement("style");
+        const setRowHeight = (px) => {
+            styles.textContent = `.display2Rows { line-height: ${px}px; }`;
+        };
+
+        beforeEach(() => {
+            setRowHeight(ROW_PX);
+            document.head.append(styles);
+        });
+        afterEach(() => styles.remove());
 
         function makeWithRows(count, opts) {
             const display = make(opts);
@@ -214,16 +230,49 @@ describe("Display", () => {
             expect(make().rowCount).toBe(4);
         });
 
-        it.each([
-            [false, "12px", 19.8],
-            [true, "9px", 14.85],
-        ])("sets_the_row_height_it_counts_with_on_mobile_%s", (isMobile, fontSize, rowPx) => {
-            const display = make({ isMobile });
-            display.resize(rowPx * 5 + SLACK_PX);
-            const { style } = root.querySelector("p");
+        it("leaves_out_the_gap_above_the_first_row", () => {
+            styles.textContent += `.display2Rows { margin-top: ${ROW_PX}px; }`;
+            Object.defineProperty(root, "clientHeight", { value: heightOf(6) });
+            expect(make().rowCount).toBe(5);
+        });
+
+        it("counts_with_the_row_height_of_the_stylesheet", () => {
+            const display = makeWithRows(6);
+            setRowHeight(ROW_PX * 2);
+            display.resize(heightOf(6));
+            expect(display.rowCount).toBe(3);
+        });
+
+        it("tells_the_stylesheet_how_many_rows_there_are", () => {
+            makeWithRows(5);
+            const { style } = root.querySelector(".display2Rows");
+            expect(style.getPropertyValue("--rows")).toBe("5");
+        });
+
+        it("counts_again_when_the_stylesheet_arrives_late", () => {
+            styles.remove();
+            const observed = [];
+            let notify;
+            vi.stubGlobal(
+                "ResizeObserver",
+                class {
+                    constructor(callback) {
+                        notify = callback;
+                    }
+                    observe(element) {
+                        observed.push(element);
+                    }
+                    disconnect() {}
+                }
+            );
+            Object.defineProperty(root, "clientHeight", { value: heightOf(5) });
+            const display = make();
+            expect(display.rowCount).toBe(8);
+            document.head.append(styles);
+            notify();
+            expect(observed).toContain(root.querySelector(".display2Rows"));
             expect(display.rowCount).toBe(5);
-            expect(style.fontSize).toBe(fontSize);
-            expect(parseFloat(style.lineHeight)).toBeCloseTo(rowPx);
+            vi.unstubAllGlobals();
         });
 
         it("follows_the_observed_height", () => {
@@ -240,7 +289,9 @@ describe("Display", () => {
                 }
             );
             const display = make();
-            notify([{ contentRect: { height: heightOf(5) } }]);
+            root.style.paddingTop = `${ROW_PX}px`;
+            Object.defineProperty(root, "clientHeight", { value: heightOf(6) });
+            notify();
             expect(display.rowCount).toBe(5);
             display.destroy();
             expect(disconnect).toHaveBeenCalled();
@@ -374,17 +425,20 @@ describe("Display", () => {
 
         describe("with wrapped lines", () => {
             const WRAPPED_ROWS = 3;
+            const LIST_TOP_PX = 60;
 
             /**
              * Lays the lines out like the stylesheet: each takes `WRAPPED_ROWS`
              * rows, and the last one ends at the bottom once the space is used up.
              */
             function wrapEveryLine(rowCount) {
-                vi.spyOn(root, "getBoundingClientRect").mockReturnValue({ top: 0 });
+                const list = root.querySelector(".display2Rows");
+                vi.spyOn(list, "getBoundingClientRect").mockReturnValue({ top: LIST_TOP_PX });
                 const first = root.querySelector("p");
                 vi.spyOn(first, "getBoundingClientRect").mockImplementation(() => {
                     const lines = [...root.querySelectorAll("p")].filter((p) => p.textContent);
-                    return { top: Math.min(0, rowCount - lines.length * WRAPPED_ROWS) * ROW_PX };
+                    const overflow = Math.max(0, lines.length * WRAPPED_ROWS - rowCount);
+                    return { top: LIST_TOP_PX - overflow * ROW_PX };
                 });
             }
 
