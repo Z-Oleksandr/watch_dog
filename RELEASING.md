@@ -72,20 +72,27 @@ Published tags and releases are never moved or deleted.
 
 ## CI
 
-Both workflows run on every PR into `main` or `demo_app`, on every push to `main`
-and on demand. Every job fails on a finding, but GitHub only blocks a merge on
-checks that are marked as required in the `protect main` ruleset, so all of these
-belong there. The release workflow does not wait for them.
+CI and the audits run on every PR into `main` or `demo_app`, on every push to `main`
+and on demand. `engine-macos` runs only on PRs into `main` that change code in `engine/`, and
+on demand. Every job fails on a finding, but GitHub only blocks a merge on checks that
+are marked as required in the `protect main` ruleset. All of these belong there except
+`engine-macos`, which would block every PR it does not run on. The release workflow
+does not wait for them.
 
 | Check | Runs | Locally |
 | --- | --- | --- |
 | `engine` | rustfmt, Clippy, build, tests | in `engine/`: `cargo fmt --all --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings`, `cargo test --locked --workspace` |
-| `engine-check (windows-latest)` | type-check | `cargo check --locked --workspace --all-targets` on Windows |
-| `engine-check (macos-latest)` | Clippy and tests, since the GPU code of macOS is compiled nowhere else | on macOS the same Clippy and test commands as for `engine` |
+| `engine-check` | type-check on Windows | `cargo check --locked --workspace --all-targets` on Windows |
+| `engine-macos` | tests on macOS | on macOS, in `engine/`: `cargo test --locked --workspace` |
 | `frontend` | ESLint, Prettier, Vitest, production and demo builds | in `front_panel/`: `npm run check`, `npm run build`, `npm run build:demo` |
 | `release-scripts` | ShellCheck, version computation tests | `shellcheck scripts/*.sh`, `scripts/test_compute_version.sh` |
 | `audit-npm` | high and critical advisories in shipped packages, critical ones anywhere | in `front_panel/`: `npm audit --omit=dev --audit-level=high`, `npm audit --audit-level=critical` |
 | `audit-cargo` | vulnerable and unsound crates; unmaintained and yanked ones are only reported | in `engine/`: `cargo audit --deny unsound` |
+
+The macOS code is compiled by `engine-macos` and the release only, and Clippy runs on
+neither. So run the Clippy command of `engine` on a Mac before merging a change of the
+code in `engine/`. Bring a PR up to date with `main` before merging, since the tests on macOS do not
+run again afterwards.
 
 The audits (`.github/workflows/audit.yml`) also run weekly. New advisories are
 reported by Dependabot alerts as soon as GitHub lists them; the weekly run adds
