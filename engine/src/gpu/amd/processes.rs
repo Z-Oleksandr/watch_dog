@@ -6,6 +6,7 @@
 //! lacks in most containers, that is only the engine's own user. It does not
 //! wake the GPU.
 
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::ErrorKind;
@@ -195,16 +196,16 @@ impl ProcessReader {
         process
     }
 
-    /// Every open GPU file with its process, lowest PID first. A client can be
-    /// open in several processes and is counted for the first, which is usually
-    /// the one that opened it.
+    /// Every open GPU file with its process, highest PID first. A client can be
+    /// open in several processes and is counted for the first. That is usually the
+    /// one that uses it: `systemd` opens the GPU for a desktop and hands it on.
     fn gpu_files(&self) -> Vec<(u32, &GpuFile)> {
         let mut files: Vec<(u32, &GpuFile)> = self
             .processes
             .iter()
             .flat_map(|(pid, process)| process.gpu_files.iter().map(|file| (*pid, file)))
             .collect();
-        files.sort_by_key(|(pid, _)| *pid);
+        files.sort_by_key(|(pid, _)| Reverse(*pid));
         files
     }
 

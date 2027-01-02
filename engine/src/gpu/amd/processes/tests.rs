@@ -128,7 +128,7 @@ fn several_clients_of_a_process_add_up_per_engine() {
 }
 
 #[test]
-fn a_client_open_several_times_counts_once() {
+fn a_client_open_several_times_counts_once_for_the_last_process() {
     let system = one_card().with_process(7).with_process(9);
     for (pid, fd) in [(7, 3), (7, 4), (9, 3)] {
         system.open(pid, fd, RENDER_NODE, &info(41, &[("gfx", 0)]));
@@ -138,7 +138,7 @@ fn a_client_open_several_times_counts_once() {
         system.set_info(pid, fd, &info(41, &[("gfx", 400)]));
     }
     let loads = reads.next();
-    assert_eq!((loads.of(7), loads.of(9)), (Some(40.0), Some(0.0)));
+    assert_eq!((loads.of(7), loads.of(9)), (Some(0.0), Some(40.0)));
 }
 
 #[test]
@@ -250,6 +250,18 @@ fn a_usage_that_is_not_told_for_a_moment_is_unknown_until_it_can_be_compared() {
         shown.push(reads.next().of(7));
     }
     assert_eq!(shown, vec![None, None, Some(1.0)]);
+}
+
+#[test]
+fn a_time_that_goes_back_counts_on_from_its_highest_value() {
+    let system = one_card().with_process(7);
+    system.open(7, 3, RENDER_NODE, &info(41, &[("gfx", 900)]));
+    let mut reads = Reads::start(&system);
+    let shown = [100, 1150].map(|ms| {
+        system.set_info(7, 3, &info(41, &[("gfx", ms)]));
+        reads.next().of(7)
+    });
+    assert_eq!(shown, [Some(0.0), Some(25.0)]);
 }
 
 #[test]
