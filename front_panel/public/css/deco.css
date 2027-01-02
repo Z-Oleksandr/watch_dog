@@ -112,10 +112,11 @@ body {
 }
 
 .section {
-    padding: 12px 10px;
+    --section-space: 12px;
+    padding: var(--section-space) 10px;
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: var(--section-space);
     overflow-y: auto;
     overflow-x: hidden;
     scrollbar-width: thin;
@@ -129,11 +130,11 @@ body {
  */
 .more-below {
     position: sticky;
-    bottom: -12px;
+    bottom: calc(-1 * var(--section-space));
     z-index: 1;
     flex: none;
     height: 0;
-    margin-top: -12px;
+    margin-top: calc(-1 * var(--section-space));
     opacity: 0;
     pointer-events: none;
     transition: opacity 0.25s ease;

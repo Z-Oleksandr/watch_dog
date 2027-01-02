@@ -58,6 +58,9 @@ describe("SimulatedMachine", () => {
                 expect(usage).toBeGreaterThanOrEqual(0);
                 expect(usage).toBeLessThanOrEqual(100);
             });
+            expect(frame.gpu_usage).toHaveLength(1);
+            expect(frame.gpu_usage[0]).toBeGreaterThan(0);
+            expect(frame.gpu_usage[0]).toBeLessThanOrEqual(100);
             expect(frame.ram_used).toBeGreaterThan(0);
             expect(frame.ram_used).toBeLessThanOrEqual(RAM.totalMb);
             frame.disks_used_space.forEach((used, i) => {

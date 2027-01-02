@@ -12,6 +12,7 @@ import { Random } from "./random.js";
 
 const BY_CPU = 0;
 const BY_RAM = 1;
+const BY_GPU = 2;
 
 describe("ProcessListStream", () => {
     let frames;
@@ -42,6 +43,7 @@ describe("ProcessListStream", () => {
     it.each([
         [BY_CPU, PROCESS_ORDER.CPU],
         [BY_RAM, PROCESS_ORDER.RAM],
+        [BY_GPU, PROCESS_ORDER.GPU],
     ])("ranks_every_process_for_request_%i", (message, order) => {
         stream.start(message);
         vi.advanceTimersByTime(FIRST_PROCESS_LIST_DELAY_MS);

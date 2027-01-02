@@ -57,4 +57,9 @@
     .container {
         padding-bottom: 52px;
     }
+
+    /* Makes up for the strip, so that the GPU still fits below the temperature. */
+    .container > .section {
+        --section-space: 6px;
+    }
 }

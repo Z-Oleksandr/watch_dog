@@ -3,7 +3,9 @@ import {
     CPU,
     DISK_ACTIVITY,
     DISKS,
+    GPU,
     NETWORK,
+    PROCESSES,
     RAM,
     SYSTEM_INFO,
     TEMP_SENSORS,
@@ -17,6 +19,9 @@ import { clamp } from "./random.js";
 const MB_PER_GB = 1000;
 const PERCENT = 100;
 const DECIMALS = 10;
+
+/** What the simulated processes use of the GPU together. */
+const USUAL_GPU_LOAD = PROCESSES.reduce((sum, [, , , gpu = 0]) => sum + gpu, 0);
 
 const roundTenth = (value) => Math.round(value * DECIMALS) / DECIMALS;
 const mean = (values) => values.reduce((sum, v) => sum + v, 0) / values.length;
@@ -32,6 +37,7 @@ export class SimulatedMachine {
     #cpu;
     #cpuTargets;
     #ramUsed;
+    #gpuLoad = USUAL_GPU_LOAD;
     #diskUsed;
     #diskTemps;
     #sensorTemps;
@@ -67,6 +73,8 @@ export class SimulatedMachine {
             init_ram_total: RAM.totalMb,
             temp_sensors: TEMP_SENSORS.map(({ label, critical }) => ({ label, critical })),
             disks_temp_warning: DISKS.map((disk) => disk.warningC),
+            gpus: [{ name: GPU.name }],
+            has_process_gpu: true,
         };
     }
 
@@ -92,6 +100,7 @@ export class SimulatedMachine {
         this.#advanceCpu();
         const load = mean(this.#cpu) / PERCENT;
         this.#advanceRam(load);
+        this.#advanceGpu();
         this.#advanceDisks(load);
         this.#advanceSensors(load);
         this.#ticksToFirstDownload -= 1;
@@ -119,6 +128,7 @@ export class SimulatedMachine {
             uptime: this.#uptime,
             temperatures: this.#sensorTemps.map(roundTenth),
             disks_temperatures: this.#diskTemps.map((t) => (t === null ? null : roundTenth(t))),
+            gpu_usage: [roundTenth(this.#gpuLoad)],
         };
     }
 
@@ -148,6 +158,11 @@ export class SimulatedMachine {
             RAM.totalMb * RAM.minFraction,
             RAM.totalMb * RAM.maxFraction
         );
+    }
+
+    #advanceGpu() {
+        const target = USUAL_GPU_LOAD * this.#random.between(1 - GPU.jitter, 1 + GPU.jitter);
+        this.#gpuLoad = approach(this.#gpuLoad, target, GPU.response);
     }
 
     #advanceDisks(load) {
