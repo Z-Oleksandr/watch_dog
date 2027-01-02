@@ -91,6 +91,16 @@ describe("validateFrame", () => {
         expect(validateFrame({ ...stats, uptime: "soon" })).toMatchObject({ reason: "uptime" });
     });
 
+    it.each([undefined, 1, 1096])("accepts_the_network_interval_%s", (interval) => {
+        expect(validateFrame({ ...stats, network_interval_ms: interval }).ok).toBe(true);
+    });
+
+    it.each([0, -1, null, "1000"])("rejects_the_network_interval_%j", (interval) => {
+        expect(validateFrame({ ...stats, network_interval_ms: interval })).toMatchObject({
+            reason: "network_interval_ms",
+        });
+    });
+
     it("accepts_per_disk_temperatures_with_nulls", () => {
         expect(validateFrame({ ...stats, disks_temperatures: [41.5, null] }).ok).toBe(true);
     });

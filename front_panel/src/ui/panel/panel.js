@@ -3,17 +3,10 @@ import { GaugeCluster } from "../../render/gauge/gauge_cluster.js";
 import { percentZones } from "../../render/gauge/drawing.js";
 import { log } from "../../util/logger.js";
 import { driveReading, sameTemps, summarizeDriveTemps } from "./drive_temps.js";
-import {
-    NET_BASE_MAX,
-    distributeThreads,
-    groupSensors,
-    netZones,
-    tempClusterOptions,
-} from "./layout.js";
+import { distributeThreads, groupSensors, tempClusterOptions } from "./layout.js";
+import { NetworkGauge } from "./network_dial.js";
 import { buildUnavailableSection } from "./unavailable_section.js";
 
-const NET_WIDE_MAX = 1000;
-const NET_TEST_KBPS = 999_000;
 const MOBILE_BREAKPOINT_PX = 768;
 const MAX_CPU_CLUSTERS_DESKTOP = 4;
 const MAX_CPU_CLUSTERS_MOBILE = 2;
@@ -181,15 +174,12 @@ export class Panel {
         this.#storageCluster.setValues(data.disks_used_space.map((used) => used / 1000));
         this.#applyDiskTemps(data.disks_temperatures);
 
-        const received = this.#netTesting ? NET_TEST_KBPS : data.network_received;
-        const transmitted = this.#netTesting ? NET_TEST_KBPS : data.network_transmitted;
-        [received, transmitted].forEach((kbps, i) => {
-            const gauge = this.#netGauges[i];
-            if (kbps > NET_BASE_MAX * 1000 && gauge.maxValue !== NET_WIDE_MAX) {
-                gauge.setMax(NET_WIDE_MAX, { zones: netZones(NET_WIDE_MAX) });
-            }
-            gauge.set(kbps / 1000);
-        });
+        [data.network_received, data.network_transmitted].forEach((rate, i) =>
+            this.#netGauges[i].showTraffic(rate, {
+                intervalMs: data.network_interval_ms,
+                isTesting: this.#netTesting,
+            })
+        );
     }
 
     sweep() {
@@ -200,7 +190,8 @@ export class Panel {
     zero() {
         this.#lastDiskTemps = null;
         this.#clusters().forEach((c) => c.zero());
-        this.#gauges().forEach((g) => g.set(0));
+        this.#ramGauge?.set(0);
+        this.#netGauges.forEach((g) => g.reset());
     }
 
     setNetTesting(state) {
@@ -234,18 +225,9 @@ export class Panel {
 
     #buildNetGauges() {
         return [
-            ["Down", this.#roots.netDown],
-            ["Up", this.#roots.netUp],
-        ].map(
-            ([label, root]) =>
-                new DecoGauge(root, {
-                    label,
-                    unit: "Mb",
-                    max: NET_BASE_MAX,
-                    zones: netZones(NET_BASE_MAX),
-                    format: round,
-                })
-        );
+            new NetworkGauge(this.#roots.netDown, "Down"),
+            new NetworkGauge(this.#roots.netUp, "Up"),
+        ];
     }
 
     #buildDefault() {

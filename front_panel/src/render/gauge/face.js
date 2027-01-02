@@ -26,7 +26,12 @@ export function labelText(label) {
  */
 export function angleFor(opts, value) {
     const span = opts.max - opts.min || 1;
-    return START_ANGLE + ((value - opts.min) / span) * ANGLE_RANGE;
+    return angleAt((value - opts.min) / span);
+}
+
+/** Canvas angle at a share of the dial, 0 at its start and 1 at its end. */
+export function angleAt(place) {
+    return START_ANGLE + place * ANGLE_RANGE;
 }
 
 /**
@@ -76,7 +81,7 @@ export function drawFace(layer, opts) {
     const minors = Math.max(0, opts.minorPerMajor);
     const totalTicks = (majors - 1) * (minors + 1);
     for (let i = 0; i <= totalTicks; i++) {
-        const angle = START_ANGLE + (i / totalTicks) * ANGLE_RANGE;
+        const angle = angleAt(i / totalTicks);
         const isMajor = i % (minors + 1) === 0;
         const inner = isMajor ? s * 0.3 : s * 0.325;
         ctx.strokeStyle = isMajor ? theme.brass : theme.brassDark;
@@ -92,12 +97,13 @@ export function drawFace(layer, opts) {
     ctx.font = `${Math.max(9, s * 0.075)}px ${theme.fontBody}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
+    const formatTick = opts.formatTick ?? opts.format;
     for (let i = 0; i < majors; i++) {
         const value = opts.min + (i / (majors - 1)) * span;
-        const angle = START_ANGLE + (i / (majors - 1)) * ANGLE_RANGE;
+        const angle = angleAt(i / (majors - 1));
         const nr = s * 0.235;
         ctx.fillText(
-            String(opts.format(value)),
+            String(formatTick(value)),
             cx + Math.cos(angle) * nr,
             cy + Math.sin(angle) * nr
         );

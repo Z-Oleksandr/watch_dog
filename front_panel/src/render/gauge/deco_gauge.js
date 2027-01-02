@@ -2,11 +2,9 @@ import { prefersReducedMotion } from "../../util/device.js";
 import { getTheme } from "../../util/theme.js";
 import { animate, stopAnimating } from "./animator.js";
 import { drawAuxReading, drawNeedle, percentZones } from "./drawing.js";
-import { angleFor, drawFace } from "./face.js";
+import { angleAt, drawFace } from "./face.js";
+import { Needle } from "./needle.js";
 
-const ANIM_MS = 600;
-const SWEEP_UP_MS = 1035;
-const SWEEP_DOWN_MS = 1265;
 const RESIZE_DEBOUNCE_MS = 100;
 const MAX_DPR = 2;
 
@@ -35,6 +33,8 @@ const DEFAULT_OPTS = Object.freeze({
     majorTicks: 5,
     minorPerMajor: 4,
     format: (v) => Math.round(v),
+    /** Wording of the numerals on the dial; null uses `format`. */
+    formatTick: null,
     digital: true,
     /** The digital readout turns ruby once the shown value reaches this; null disables it. */
     alertAt: null,
@@ -49,10 +49,7 @@ export class DecoGauge {
     #canvas;
     #ctx;
     #staticLayer;
-    #displayValue;
-    /** Goes with the displayed value, but never leaves the dial. */
-    #needleValue;
-    #anim = null;
+    #needle;
     #resizeTimer = null;
     #reducedMotion;
     #auxReading = null;
@@ -78,8 +75,7 @@ export class DecoGauge {
         container.appendChild(this.#canvas);
         this.#ctx = this.#canvas.getContext("2d");
         this.#staticLayer = document.createElement("canvas");
-        this.#displayValue = this.opts.min;
-        this.#needleValue = this.opts.min;
+        this.#needle = new Needle(this.opts.min, this.opts.max);
 
         registry.set(container, this);
         if (resizeObserver) {
@@ -93,7 +89,7 @@ export class DecoGauge {
     }
 
     get value() {
-        return this.#displayValue;
+        return this.#needle.value;
     }
 
     /**
@@ -102,40 +98,21 @@ export class DecoGauge {
      * @param {number} value
      */
     set(value) {
-        this.#announce(value);
         if (this.#reducedMotion) {
-            this.#displayValue = value;
-            this.#needleValue = this.#clamp(value);
+            this.#needle.jumpTo(value);
             this.#render();
-            return;
+        } else {
+            this.#needle.moveTo(value);
+            animate(this);
         }
-        this.#anim = {
-            from: this.#displayValue,
-            to: value,
-            needleFrom: this.#needleValue,
-            start: performance.now(),
-            duration: ANIM_MS,
-        };
-        animate(this);
+        this.#announce();
     }
 
     sweep() {
         if (this.#reducedMotion) {
             return;
         }
-        this.#anim = {
-            from: this.opts.min,
-            needleFrom: this.opts.min,
-            to: this.opts.max,
-            start: performance.now(),
-            duration: SWEEP_UP_MS,
-            then: {
-                from: this.opts.max,
-                to: this.opts.min,
-                needleFrom: this.opts.max,
-                duration: SWEEP_DOWN_MS,
-            },
-        };
+        this.#needle.sweep();
         animate(this);
     }
 
@@ -151,7 +128,7 @@ export class DecoGauge {
             return;
         }
         this.#auxReading = next;
-        if (!this.#anim) {
+        if (!this.#needle.isMoving) {
             this.#render();
         }
     }
@@ -163,7 +140,8 @@ export class DecoGauge {
      */
     isAlertAt(value) {
         return (
-            this.opts.alertAt !== null && this.opts.format(this.#clamp(value)) >= this.opts.alertAt
+            this.opts.alertAt !== null &&
+            this.opts.format(this.#needle.clamp(value)) >= this.opts.alertAt
         );
     }
 
@@ -177,21 +155,32 @@ export class DecoGauge {
             return;
         }
         this.#forcedAlert = isAlert;
-        if (!this.#anim) {
+        if (!this.#needle.isMoving) {
             this.#render();
         }
     }
 
-    setMax(max, { zones, majorTicks, format } = {}) {
+    /**
+     * Changes the range. The needle glides from where it stands to the same
+     * value on the new scale. The readout shows that value meanwhile, not what
+     * the needle passes.
+     */
+    setMax(max, { zones, majorTicks, format, formatTick } = {}) {
         this.opts.max = max;
         this.opts.zones = zones || percentZones(max);
         if (majorTicks) this.opts.majorTicks = majorTicks;
         if (format) this.opts.format = format;
+        if (formatTick) this.opts.formatTick = formatTick;
         this.#container.setAttribute("aria-valuemax", String(max));
-        this.#displayValue = this.#clamp(this.#displayValue);
-        this.#needleValue = this.#clamp(this.#needleValue);
+        this.#needle.rescale(max);
+        this.#announce();
         this.#buildStatic();
-        this.#render();
+        if (this.#reducedMotion) {
+            this.#needle.jumpTo(this.#needle.target);
+            this.#render();
+        } else {
+            animate(this);
+        }
     }
 
     setLabel(label) {
@@ -233,41 +222,23 @@ export class DecoGauge {
 
     /** Animator callback. */
     step(now) {
-        const anim = this.#anim;
-        if (!anim) {
+        this.#needle.step(now);
+        if (!this.#needle.isMoving) {
             stopAnimating(this);
-            return;
         }
-        const p = Math.min(1, Math.max(0, (now - anim.start) / anim.duration));
-        const eased = 1 - Math.pow(1 - p, 3);
-        const needleTo = this.#clamp(anim.to);
-        this.#displayValue = anim.from + (anim.to - anim.from) * eased;
-        this.#needleValue = anim.needleFrom + (needleTo - anim.needleFrom) * eased;
         this.#render();
-        if (p >= 1) {
-            if (anim.then) {
-                this.#anim = { start: now, ...anim.then };
-            } else {
-                this.#anim = null;
-                stopAnimating(this);
-            }
-        }
-    }
-
-    #clamp(value) {
-        return Math.min(this.opts.max, Math.max(this.opts.min, value));
     }
 
     /**
      * Tells assistive technology the reading. Its number has to stay on the
      * dial, so a value beyond the dial is added as text.
      */
-    #announce(value) {
-        const onDial = this.#clamp(value);
-        this.#container.setAttribute("aria-valuenow", String(Math.round(onDial)));
-        if (onDial === value) {
-            this.#container.removeAttribute("aria-valuetext");
-        } else {
+    #announce() {
+        const value = this.#needle.target;
+        const onDial = this.#needle.clamp(value);
+        this.#container.removeAttribute("aria-valuetext");
+        this.#container.setAttribute("aria-valuenow", String(this.opts.format(onDial)));
+        if (onDial !== value) {
             this.#container.setAttribute("aria-valuetext", this.#wording(value));
         }
     }
@@ -275,6 +246,10 @@ export class DecoGauge {
     #wording(value) {
         const unit = this.opts.unit ? ` ${this.opts.unit}` : "";
         return `${this.opts.format(value)}${unit}`;
+    }
+
+    #readout() {
+        return this.#wording(this.#needle.value);
     }
 
     #buildStatic() {
@@ -297,15 +272,15 @@ export class DecoGauge {
         if (this.#auxReading) {
             drawAuxReading(ctx, cx, cy, s, this.#auxReading);
         }
-        drawNeedle(ctx, cx, cy, s, angleFor(this.opts, this.#needleValue));
+        drawNeedle(ctx, cx, cy, s, angleAt(this.#needle.place));
 
         if (this.opts.digital) {
-            const isAlert = this.#forcedAlert || this.isAlertAt(this.#displayValue);
+            const isAlert = this.#forcedAlert || this.isAlertAt(this.#needle.value);
             ctx.fillStyle = isAlert ? theme.ruby : theme.cream;
             ctx.textAlign = "center";
             ctx.textBaseline = "middle";
             ctx.font = `500 ${Math.max(10, s * 0.075)}px ${theme.fontBody}`;
-            ctx.fillText(this.#wording(this.#displayValue), cx, cy + s * 0.255);
+            ctx.fillText(this.#readout(), cx, cy + s * 0.255);
         }
     }
 }

@@ -101,11 +101,14 @@ export const TEMPERATURE_JITTER_C = 0.3;
 export const NETWORK = Object.freeze({
     idleDownKb: Object.freeze({ min: 8, max: 260 }),
     idleUpKb: Object.freeze({ min: 4, max: 120 }),
-    burstDownKb: Object.freeze({ min: 18_000, max: 160_000 }),
-    burstUpKb: Object.freeze({ min: 4_000, max: 45_000 }),
-    burstChance: 0.04,
+    burstDownKb: Object.freeze({ min: 2500, max: 110_000 }),
+    burstUpKb: Object.freeze({ min: 2000, max: 45_000 }),
+    burstChance: 0.015,
+    /** A download starts this soon, so that a short visit shows a dial changing its range. */
+    firstDownloadTicks: Object.freeze({ min: 10, max: 20 }),
     burstTicks: Object.freeze({ min: 4, max: 16 }),
-    burstJitter: 0.25,
+    /** Smallest share of its peak that a burst carries in a tick. */
+    burstFloor: 0.6,
 });
 
 /** Historical recordings available before the visitor records anything. */

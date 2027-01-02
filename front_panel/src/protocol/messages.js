@@ -70,6 +70,7 @@ export function encodeRequest(type, message) {
 // ---------------------------------------------------------------------------
 
 const isNumber = (v) => typeof v === "number" && Number.isFinite(v);
+const isPositive = (v) => isNumber(v) && v > 0;
 const isString = (v) => typeof v === "string";
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 const isNumberArray = (v) => Array.isArray(v) && v.every(isNumber);
@@ -118,6 +119,9 @@ function validateStats(f) {
     if (!isNumberArray(f.disks_used_space)) return invalid("disks_used_space");
     if (!isNumber(f.network_received)) return invalid("network_received");
     if (!isNumber(f.network_transmitted)) return invalid("network_transmitted");
+    if (f.network_interval_ms !== undefined && !isPositive(f.network_interval_ms)) {
+        return invalid("network_interval_ms");
+    }
     if (!isNumber(f.uptime)) return invalid("uptime");
     if (f.temperatures !== undefined && !isNumberArray(f.temperatures))
         return invalid("temperatures");

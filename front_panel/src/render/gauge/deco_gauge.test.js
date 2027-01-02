@@ -2,11 +2,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { fakeCanvas } from "../../../test/fake_canvas.js";
+import { activeCount } from "./animator.js";
 import { DecoGauge } from "./deco_gauge.js";
+import { angleAt } from "./face.js";
 
 const ANIM_MS = 600;
-const DIAL_START = 0.75 * Math.PI;
-const DIAL_END = DIAL_START + 1.5 * Math.PI;
+const GLIDE_MS = 900;
 
 describe("DecoGauge", () => {
     let root;
@@ -37,19 +38,29 @@ describe("DecoGauge", () => {
         gauge.step(performance.now() + elapsed);
     }
 
-    it("does_not_move_the_needle_back_for_a_frame_from_before_the_start", () => {
-        make({ max: 1000 }).set(300);
+    it("ends_on_the_exact_value", () => {
+        make({ max: 1000 }).set(37.3);
         stepTo(ANIM_MS);
-        gauge.set(900);
-        stepTo(-15);
-        expect(gauge.value).toBe(300);
+        expect(gauge.value).toBe(37.3);
+    });
+
+    it("asks_for_no_more_frames_once_the_needle_stands", () => {
+        make({ max: 1000 }).set(37.3);
+        const whileMoving = activeCount();
+        stepTo(ANIM_MS);
+        expect([whileMoving, activeCount()]).toEqual([1, 0]);
+    });
+
+    it("announces_the_value_as_the_readout_words_it", () => {
+        make({ max: 1000, format: (v) => v.toFixed(1) }).set(0.24);
+        expect(root.getAttribute("aria-valuenow")).toBe("0.2");
     });
 
     it("shows_a_value_beyond_its_end_while_the_needle_stays_on_the_dial", () => {
         make({ max: 100, unit: "%" }).set(104);
         stepTo(ANIM_MS);
         expect(canvas.texts.at(-1)).toBe("104 %");
-        expect(needleAngle()).toBeCloseTo(DIAL_END);
+        expect(needleAngle()).toBeCloseTo(angleAt(1));
         expect(root.getAttribute("aria-valuenow")).toBe("100");
         expect(root.getAttribute("aria-valuetext")).toBe("104 %");
         gauge.set(60);
@@ -83,7 +94,68 @@ describe("DecoGauge", () => {
         make({ max: 100 }).set(-5);
         stepTo(ANIM_MS);
         expect(canvas.texts.at(-1)).toBe("-5");
-        expect(needleAngle()).toBeCloseTo(DIAL_START);
+        expect(needleAngle()).toBeCloseTo(angleAt(0));
         expect(root.getAttribute("aria-valuenow")).toBe("0");
+    });
+
+    describe("when the scale changes", () => {
+        /** Draws the frames of a whole glide. */
+        function finishGlide() {
+            for (let passed = 0; passed <= GLIDE_MS; passed += 50) {
+                vi.advanceTimersByTime(50);
+                gauge.step(performance.now());
+            }
+        }
+
+        function standAt(value, max) {
+            make({ max }).set(value);
+            stepTo(ANIM_MS);
+        }
+
+        it("glides_and_shows_the_value_and_not_what_the_needle_passes", () => {
+            standAt(500, 10_000);
+            gauge.setMax(1000);
+            gauge.set(300);
+            stepTo(0);
+            expect(needleAngle()).toBeCloseTo(angleAt(0.05));
+            expect(canvas.texts.at(-1)).toBe("300");
+            finishGlide();
+            expect(needleAngle()).toBeCloseTo(angleAt(0.3));
+        });
+
+        it("draws_the_numerals_of_the_new_scale", () => {
+            standAt(500, 10_000);
+            canvas.texts.length = 0;
+            gauge.setMax(1000);
+            expect(canvas.texts).toEqual(["0", "250", "500", "750", "1000"]);
+        });
+
+        it("announces_the_new_end", () => {
+            standAt(1050, 1000);
+            gauge.setMax(10_000);
+            expect(root.getAttribute("aria-valuemax")).toBe("10000");
+            expect(root.getAttribute("aria-valuenow")).toBe("1050");
+            expect(root.hasAttribute("aria-valuetext")).toBe(false);
+        });
+
+        it("shows_the_value_at_once_with_reduced_motion", () => {
+            vi.stubGlobal("matchMedia", () => ({ matches: true }));
+            make({ max: 10_000 }).set(500);
+            gauge.setMax(1000);
+            expect(gauge.value).toBe(500);
+            expect(canvas.texts.at(-1)).toBe("500");
+            expect(needleAngle()).toBeCloseTo(angleAt(0.5));
+            vi.unstubAllGlobals();
+        });
+
+        it("reads_off_the_needle_again_afterwards", () => {
+            standAt(500, 10_000);
+            gauge.setMax(1000);
+            finishGlide();
+            gauge.set(0);
+            stepTo(ANIM_MS / 2);
+            expect(canvas.texts.at(-1)).toBe(String(Math.round(gauge.value)));
+            expect(gauge.value).toBeGreaterThan(0);
+        });
     });
 });
