@@ -60,6 +60,14 @@ impl FakeSystem {
         fs::read_dir(files).is_err()
     }
 
+    /// Lets the open files of a process be listed but not followed, as for root
+    /// without `CAP_SYS_PTRACE`. `false` for root with all rights.
+    fn forbid_to_follow(&self, pid: u32, fd: u32) -> bool {
+        let files = self.proc_dir().join(format!("{pid}/fd"));
+        fs::set_permissions(&files, fs::Permissions::from_mode(0o400)).expect("the mode is set");
+        fs::read_link(files.join(fd.to_string())).is_err()
+    }
+
     fn processes(&self) -> ProcessReader {
         self.detect().processes.expect("a GPU is found")
     }
@@ -167,6 +175,7 @@ fn rocm_programs_and_old_kernels_are_unknown_instead_of_idle() {
     assert!(loads.hidden.is_empty());
 }
 
+/// Checks nothing as root, who can read everything.
 #[test]
 fn foreign_processes_are_hidden_but_kernel_threads_are_not() {
     let system = one_card().with_process(2).with_process(7);
@@ -180,18 +189,76 @@ fn foreign_processes_are_hidden_but_kernel_threads_are_not() {
     assert_eq!((loads.of(2), loads.of(7)), (Some(0.0), None));
 }
 
+/// Checks nothing as root, who can read everything.
 #[test]
-fn a_program_that_turns_to_the_gpu_late_appears_with_the_next_search() {
+fn a_process_whose_files_can_be_listed_but_not_followed_is_hidden() {
+    let system = one_card().with_process(7);
+    system.open(7, 3, RENDER_NODE, &info(41, &[("gfx", 10)]));
+    if !system.forbid_to_follow(7, 3) {
+        return;
+    }
+    let loads = Reads::start(&system).next();
+    assert_eq!((loads.of(7), loads.hidden), (None, HashSet::from([7])));
+}
+
+/// What process 7 shows in each of `count` reads while it uses a fifth of the
+/// GPU, for which it opened the GPU just before.
+fn shown_after_opening(system: &FakeSystem, reads: &mut Reads, count: u32) -> Vec<Option<f32>> {
+    system.open(7, 3, RENDER_NODE, &info(41, &[("gfx", 0)]));
+    (1..=count)
+        .map(|read| {
+            system.set_info(7, 3, &info(41, &[("gfx", 200 * u64::from(read))]));
+            reads.next().of(7)
+        })
+        .collect()
+}
+
+#[test]
+fn a_program_that_turns_to_the_gpu_late_is_unknown_once_when_it_is_found() {
+    let system = one_card().with_process(7);
+    let mut reads = Reads::start(&system);
+    let unseen = config::GPU_FILE_SEARCH_EVERY_N_READS as usize - 1;
+    let mut expected = vec![Some(0.0); unseen];
+    expected.extend([None, Some(20.0), Some(20.0)]);
+    let shown = shown_after_opening(&system, &mut reads, expected.len() as u32);
+    assert_eq!(shown, expected);
+}
+
+#[test]
+fn all_files_are_looked_through_again_after_a_pause() {
     let system = one_card().with_process(7);
     let mut reads = Reads::start(&system);
     system.open(7, 3, RENDER_NODE, &info(41, &[("gfx", 0)]));
-    let mut busy = 0;
-    let found_after = (1..=config::GPU_FILE_SEARCH_EVERY_N_READS + 1).find(|_| {
-        busy += 500;
-        system.set_info(7, 3, &info(41, &[("gfx", busy)]));
-        reads.next().of(7) > Some(0.0)
-    });
-    assert_eq!(found_after, Some(config::GPU_FILE_SEARCH_EVERY_N_READS));
+    reads.now += config::GPU_BASELINE_LIMIT + INTERVAL;
+    assert_eq!(reads.reader.read_at(reads.now), Ok(None));
+    system.set_info(7, 3, &info(41, &[("gfx", 300)]));
+    assert_eq!(reads.next().of(7), Some(30.0));
+}
+
+#[test]
+fn a_usage_that_is_not_told_for_a_moment_is_unknown_until_it_can_be_compared() {
+    let system = one_card().with_process(7);
+    system.open(7, 3, RENDER_NODE, &info(41, &[("gfx", 90_000)]));
+    let mut reads = Reads::start(&system);
+    let mut shown = Vec::new();
+    for text in [
+        "",
+        &info(41, &[("gfx", 90_020)]),
+        &info(41, &[("gfx", 90_030)]),
+    ] {
+        system.set_info(7, 3, text);
+        shown.push(reads.next().of(7));
+    }
+    assert_eq!(shown, vec![None, None, Some(1.0)]);
+}
+
+#[test]
+fn an_engine_that_a_known_client_starts_to_use_counts_from_zero() {
+    let system = one_card().with_process(7);
+    system.open(7, 3, RENDER_NODE, &info(41, &[("gfx", 500)]));
+    let mut reads = Reads::start(&system);
+    system.set_info(7, 3, &info(41, &[("gfx", 500), ("enc", 400)]));
+    assert_eq!(reads.next().of(7), Some(40.0));
 }
 
 #[test]

@@ -2,8 +2,9 @@
 //!
 //! The driver adds up the GPU time of every client in `/proc/<pid>/fdinfo`, in
 //! the format of <https://docs.kernel.org/gpu/drm-usage-stats.html>. Reading it
-//! needs the right to inspect the process: without root that is only the
-//! engine's own user. It does not wake the GPU.
+//! needs the right to inspect the process: without `CAP_SYS_PTRACE`, which root
+//! lacks in most containers, that is only the engine's own user. It does not
+//! wake the GPU.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -21,6 +22,9 @@ use crate::config;
 /// times of the DRM clients.
 const ROCM_NODE: &str = "/dev/kfd";
 
+/// A client: the GPU's position and the number the driver gave it.
+type ClientKey = (usize, u64);
+
 /// One engine as used by one client: the GPU's position, the client and the
 /// engine's name.
 type EngineKey = (usize, u64, String);
@@ -31,6 +35,8 @@ pub struct ProcessReader {
     /// The position of the GPU behind every node.
     nodes: HashMap<PathBuf, usize>,
     processes: HashMap<u32, Process>,
+    /// The clients of the previous read.
+    clients: HashSet<ClientKey>,
     reads_until_search: u32,
     busy_time: BusyTime<EngineKey>,
 }
@@ -62,6 +68,7 @@ impl ProcessReader {
             proc_dir: proc_dir.to_path_buf(),
             nodes,
             processes: HashMap::new(),
+            clients: HashSet::new(),
             reads_until_search: 0,
             busy_time: BusyTime::holding_the_highest(),
         }
@@ -74,14 +81,21 @@ impl ProcessReader {
     }
 
     fn read_at(&mut self, now: Instant) -> Result<Option<ProcessLoads>, String> {
+        let known_before: HashSet<u32> = self.processes.keys().copied().collect();
         self.update_processes(now)?;
 
-        let mut owners: HashMap<(usize, u64), u32> = HashMap::new();
+        let mut unaccounted = self.pids_of(|process| process.is_unaccounted);
+        let mut owners: HashMap<ClientKey, u32> = HashMap::new();
         let mut busy_ns: HashMap<EngineKey, u64> = HashMap::new();
         for (pid, file) in self.gpu_files() {
             let usage = fs::read_to_string(&file.info).map(|info| parse_usage(&info));
-            let Ok(Some(usage)) = usage else {
-                continue;
+            let usage = match usage {
+                Ok(Some(usage)) => usage,
+                Ok(None) => {
+                    unaccounted.insert(pid);
+                    continue;
+                }
+                Err(_) => continue,
             };
             let client = (file.gpu, usage.client);
             if owners.contains_key(&client) {
@@ -93,12 +107,28 @@ impl ProcessReader {
             }
         }
 
+        unaccounted.extend(self.found_late(&owners, &known_before));
         let shares = self.busy_time.advance(now, busy_ns);
+        self.clients = owners.keys().copied().collect();
         Ok(shares.map(|shares| ProcessLoads {
             used: to_used(busiest_engines(shares, &owners).into_iter()),
-            unaccounted: self.pids_of(|process| process.is_unaccounted),
+            unaccounted,
             hidden: self.pids_of(|process| process.is_hidden),
         }))
+    }
+
+    /// Processes with a client that may be older than the previous read, because
+    /// they were there already and nobody had looked for it. How much of its time
+    /// belongs to this interval is not known.
+    fn found_late<'a>(
+        &'a self,
+        owners: &'a HashMap<ClientKey, u32>,
+        known_before: &'a HashSet<u32>,
+    ) -> impl Iterator<Item = u32> + 'a {
+        owners
+            .iter()
+            .filter(|(client, pid)| !self.clients.contains(client) && known_before.contains(pid))
+            .map(|(_, pid)| *pid)
     }
 
     /// Looks through the open files of new processes, and now and then of all.
@@ -142,8 +172,12 @@ impl ProcessReader {
 
         let mut process = Process::default();
         for file in files.flatten() {
-            let Ok(target) = fs::read_link(file.path()) else {
-                continue;
+            let target = match fs::read_link(file.path()) {
+                Ok(target) => target,
+                Err(e) => {
+                    process.is_hidden |= e.kind() == ErrorKind::PermissionDenied;
+                    continue;
+                }
             };
             if target == Path::new(ROCM_NODE) {
                 process.is_unaccounted = true;
@@ -193,7 +227,7 @@ fn has_memory(process_dir: &Path) -> bool {
 /// work side by side, so adding them up could give more than all of its time.
 fn busiest_engines(
     shares: HashMap<EngineKey, f64>,
-    owners: &HashMap<(usize, u64), u32>,
+    owners: &HashMap<ClientKey, u32>,
 ) -> HashMap<(usize, u32), f64> {
     let mut by_engine: HashMap<(usize, u32, String), f64> = HashMap::new();
     for ((gpu, client, engine), share) in shares {
