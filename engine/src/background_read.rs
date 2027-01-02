@@ -52,6 +52,7 @@ impl<T: Clone + Send + 'static> BackgroundRead<T> {
 
     /// Starts a read in the background, unless one is still running.
     pub fn start(&mut self) {
+        self.collect_answer();
         if self.running.is_some() {
             return;
         }
@@ -168,6 +169,7 @@ fn run_detached<T: Send + 'static>(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::Duration;
 
     /// Stands in for a platform call that hangs.
@@ -185,12 +187,21 @@ pub(crate) mod tests {
         BackgroundRead::new("Test source", read)
     }
 
+    /// Waits in real time, and fails instead of waiting for good.
+    fn wait_until(mut is_done: impl FnMut() -> bool) {
+        let started = std::time::Instant::now();
+        while !is_done() {
+            assert!(started.elapsed() < Duration::from_secs(10), "no answer");
+            thread::yield_now();
+        }
+    }
+
     /// Waits until the running read has answered.
     fn answered(source: &mut BackgroundRead<u32>) {
-        while source.running.is_some() {
-            thread::yield_now();
+        wait_until(|| {
             source.collect_answer();
-        }
+            source.running.is_none()
+        });
     }
 
     fn read_once(source: &mut BackgroundRead<u32>, read: fn() -> Result<u32, String>) {
@@ -228,6 +239,21 @@ pub(crate) mod tests {
         assert_eq!(source.latest(), None);
         read_once(&mut source, || Ok(50));
         assert_eq!(source.latest(), Some(50));
+    }
+
+    #[test]
+    fn a_new_read_starts_although_nobody_asked_for_the_last_reading() {
+        let reads = Arc::new(AtomicU32::new(0));
+        let counted = Arc::clone(&reads);
+        let mut source = BackgroundRead::new("Test source", move || {
+            Ok::<u32, String>(counted.fetch_add(1, Ordering::SeqCst) + 1)
+        });
+        for expected in 1..=2 {
+            source.start();
+            wait_until(|| reads.load(Ordering::SeqCst) == expected);
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(source.latest(), Some(2));
     }
 
     #[test]
