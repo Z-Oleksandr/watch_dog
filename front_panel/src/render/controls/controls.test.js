@@ -2,6 +2,7 @@
 import { AnimationClip, Group, NumberKeyframeTrack, OrthographicCamera, Scene } from "three";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { fakeCanvas } from "../../../test/fake_canvas.js";
 import { ControlPanel } from "./controls.js";
 
 const SETTLE_MS = 2000;
@@ -26,10 +27,6 @@ vi.mock("./scene.js", () => ({
     disposeObject() {},
 }));
 
-function fakeCanvasContext() {
-    return new Proxy({}, { get: () => () => ({}), set: () => true });
-}
-
 describe("ControlPanel", () => {
     let panel;
     let fontsLoaded;
@@ -38,7 +35,7 @@ describe("ControlPanel", () => {
         vi.useFakeTimers({
             toFake: ["requestAnimationFrame", "cancelAnimationFrame", "performance", "setTimeout"],
         });
-        vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(fakeCanvasContext);
+        fakeCanvas();
         const ready = new Promise((resolve) => {
             fontsLoaded = resolve;
         });

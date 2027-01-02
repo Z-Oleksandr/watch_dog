@@ -222,7 +222,7 @@ export class DecoGauge {
             stopAnimating(this);
             return;
         }
-        const p = Math.min(1, (now - anim.start) / anim.duration);
+        const p = Math.min(1, Math.max(0, (now - anim.start) / anim.duration));
         const eased = 1 - Math.pow(1 - p, 3);
         this.#displayValue = anim.from + (anim.to - anim.from) * eased;
         this.#render();
