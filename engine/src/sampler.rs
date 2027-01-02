@@ -6,6 +6,8 @@ use tokio::time::{interval, MissedTickBehavior};
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
+use crate::battery;
+use crate::battery_monitor::{BatteryMonitor, ReadBattery};
 use crate::config;
 use crate::disk_temps::read_disk_temperatures;
 use crate::system_stats::{self, SystemStats};
@@ -70,7 +72,7 @@ pub fn spawn(
     let sender = tx.clone();
 
     tracker.spawn(async move {
-        run(topology, handles, tx, shutdown).await;
+        run(topology, handles, battery::read, tx, shutdown).await;
     });
 
     sender
@@ -79,6 +81,7 @@ pub fn spawn(
 async fn run(
     topology: Arc<Topology>,
     handles: HardwareHandles,
+    read_battery: ReadBattery,
     tx: StatsSender,
     shutdown: CancellationToken,
 ) {
@@ -87,6 +90,10 @@ async fn run(
 
     let mut temp_cadence = Cadence::new(config::temp_every_n_ticks());
     let mut disk_temp_cadence = Cadence::new(config::disk_temp_every_n_ticks());
+    let mut battery_cadence = Cadence::new(config::battery_every_n_ticks());
+    let mut battery = topology
+        .has_battery
+        .then(|| BatteryMonitor::new(read_battery));
     let mut handles = Some(handles);
     let mut cached_temperatures: Vec<f32> = Vec::new();
     let mut cached_disk_temperatures: Vec<Option<f32>> = Vec::new();
@@ -110,6 +117,10 @@ async fn run(
         if tx.receiver_count() == 0 {
             temp_cadence.reset();
             disk_temp_cadence.reset();
+            battery_cadence.reset();
+            if let Some(battery) = &mut battery {
+                battery.reset();
+            }
             continue;
         }
 
@@ -128,6 +139,12 @@ async fn run(
         let topology_ref = Arc::clone(&topology);
         let previous_temperatures = cached_temperatures.clone();
         let previous_disk_temperatures = cached_disk_temperatures.clone();
+        let battery_status = battery.as_mut().map(|battery| {
+            if battery_cadence.tick() {
+                battery.start_read();
+            }
+            battery.status()
+        });
 
         // sysinfo reads procfs and sysfs synchronously. Reading an NVMe
         // temperature alone blocks for ~12 ms, so this never runs on a runtime
@@ -149,6 +166,7 @@ async fn run(
                 &topology_ref,
                 temperatures.clone(),
                 disk_temperatures.clone(),
+                battery_status,
             );
             (handles, stats, temperatures, disk_temperatures)
         })
@@ -191,6 +209,17 @@ async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::time::{Duration, Instant};
+
+    use serde_json::Value;
+    use sysinfo::{Components, Disks, Networks, System};
+
+    use crate::battery::{BatteryError, BatteryStatus};
+    use crate::battery_monitor::tests::{never_return, HALF_FULL};
+    use crate::disk_temps::DiskTempRegistry;
+    use crate::temperatures::init_temp_sensors;
 
     #[test]
     fn a_cadence_is_due_on_its_first_tick() {
@@ -219,5 +248,183 @@ mod tests {
         let mut cadence = Cadence::new(0);
         assert!(cadence.tick());
         assert!(cadence.tick());
+    }
+
+    /// A sampler on a machine without disks, sensors or interfaces.
+    struct TestSampler {
+        sender: StatsSender,
+        frames: StatsReceiver,
+        shutdown: CancellationToken,
+        task: tokio::task::JoinHandle<()>,
+    }
+
+    impl TestSampler {
+        async fn next_frame(&mut self) -> Value {
+            let snapshot = self.frames.recv().await.expect("the sampler keeps running");
+            serde_json::from_str(&snapshot.json).expect("frames are JSON")
+        }
+
+        /// The first charge to arrive. Waits in real time, like the battery
+        /// thread, because the clock of these tests runs ahead of it.
+        async fn next_charge(&mut self) -> f64 {
+            let started = Instant::now();
+            while started.elapsed() < PATIENCE {
+                if let Some(charge) = self.next_frame().await["battery"]["percent"].as_f64() {
+                    return charge;
+                }
+            }
+            panic!("no charge arrived");
+        }
+
+        /// Leaves the sampler without a client for a while, then connects again.
+        async fn reconnect(self) -> Self {
+            let TestSampler {
+                sender,
+                frames,
+                shutdown,
+                task,
+            } = self;
+            drop(frames);
+            tokio::time::sleep(config::STATS_INTERVAL * 2).await;
+            TestSampler {
+                frames: sender.subscribe(),
+                sender,
+                shutdown,
+                task,
+            }
+        }
+
+        /// Fails if the sampler does not stop on request.
+        async fn stop(self) {
+            self.shutdown.cancel();
+            self.task.await.expect("the sampler stops");
+        }
+    }
+
+    /// Real time after which something that should happen counts as missing.
+    const PATIENCE: Duration = Duration::from_secs(10);
+
+    fn start_sampler(has_battery: bool, read: ReadBattery) -> TestSampler {
+        let components = Components::new();
+        let topology = Arc::new(Topology {
+            disk_names: HashSet::new(),
+            counted_interfaces: HashSet::new(),
+            temp_registry: init_temp_sensors(&components),
+            disk_temp_registry: DiskTempRegistry::unavailable(),
+            has_battery,
+            system_data_json: Arc::from("{}"),
+        });
+        let handles = HardwareHandles {
+            system: System::new(),
+            networks: Networks::new(),
+            networks_read_at: tokio::time::Instant::now(),
+            disks: Disks::new(),
+            components,
+        };
+        let (sender, frames) = broadcast::channel(config::BROADCAST_CAPACITY);
+        let shutdown = CancellationToken::new();
+        let task = tokio::spawn(run(
+            topology,
+            handles,
+            read,
+            sender.clone(),
+            shutdown.clone(),
+        ));
+        TestSampler {
+            sender,
+            frames,
+            shutdown,
+            task,
+        }
+    }
+
+    async fn sampled_frames(has_battery: bool, read: ReadBattery, count: usize) -> Vec<Value> {
+        let mut sampler = start_sampler(has_battery, read);
+        let mut frames = Vec::new();
+        for _ in 0..count {
+            frames.push(sampler.next_frame().await);
+        }
+        sampler.stop().await;
+        frames
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_network_interval_includes_the_time_without_a_client() {
+        async fn next_interval(sampler: &mut TestSampler) -> u64 {
+            let frame = sampler.next_frame().await;
+            frame["network_interval_ms"].as_u64().expect("a number")
+        }
+
+        let mut sampler = start_sampler(false, || Ok(HALF_FULL));
+        next_interval(&mut sampler).await;
+        assert_eq!(next_interval(&mut sampler).await, 1000);
+        let mut sampler = sampler.reconnect().await;
+        assert!(next_interval(&mut sampler).await >= 2000);
+        assert_eq!(next_interval(&mut sampler).await, 1000);
+        sampler.stop().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_machine_without_a_battery_never_sends_one() {
+        for frame in sampled_frames(false, || Ok(HALF_FULL), 3).await {
+            assert_eq!(frame.get("battery"), None);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_battery_read_that_never_returns_does_not_stop_the_frames() {
+        for frame in sampled_frames(true, never_return, 15).await {
+            assert_eq!(frame.get("battery"), Some(&Value::Null));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_battery_reading_reaches_the_frames() {
+        let mut sampler = start_sampler(true, || Ok(HALF_FULL));
+        assert_eq!(sampler.next_charge().await, 50.0);
+        sampler.stop().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_battery_is_read_on_its_own_slow_cadence() {
+        static READS: AtomicU32 = AtomicU32::new(0);
+        let every = config::battery_every_n_ticks();
+        sampled_frames(
+            true,
+            || {
+                READS.fetch_add(1, Ordering::SeqCst);
+                Ok(HALF_FULL)
+            },
+            3 * every as usize,
+        )
+        .await;
+        assert!(READS.load(Ordering::SeqCst) <= 3);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_returning_client_gets_a_fresh_battery_reading_at_once() {
+        static READS: AtomicU32 = AtomicU32::new(0);
+        /// Charges by a percent with every read.
+        fn charging() -> Result<BatteryStatus, BatteryError> {
+            let reads = READS.fetch_add(1, Ordering::SeqCst) + 1;
+            Ok(BatteryStatus {
+                percent: reads as f32,
+                ..HALF_FULL
+            })
+        }
+
+        let mut sampler = start_sampler(true, charging);
+        let old_charge = sampler.next_charge().await;
+        let mut sampler = sampler.reconnect().await;
+        let reads_before = old_charge as u32;
+
+        let first = sampler.next_frame().await;
+        assert_ne!(first["battery"]["percent"].as_f64(), Some(old_charge));
+        let started = Instant::now();
+        while READS.load(Ordering::SeqCst) == reads_before && started.elapsed() < PATIENCE {
+            std::thread::yield_now();
+        }
+        assert!(READS.load(Ordering::SeqCst) > reads_before);
+        sampler.stop().await;
     }
 }

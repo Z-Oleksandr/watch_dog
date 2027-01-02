@@ -29,8 +29,7 @@ export function createDispatcher({ handlers, isStreamChannel, onStreamLine, prep
             frame = preprocess(frame);
         }
 
-        // Stream lines take precedence: channel 0 is shared with the topology
-        // frame type, and only stream frames carry `log_line`.
+        // Only stream frames carry `log_line`, and only on a channel that is open.
         if (isStreamFrame(frame) && isStreamChannel(frame.data_type)) {
             return guarded(() => onStreamLine(frame.data_type, frame.log_line), frame.data_type);
         }

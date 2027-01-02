@@ -8,6 +8,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { HtmlPagePlugin, renderPage } from "./html_page_plugin.js";
 
+/** These tests run webpack, whose first build takes long on a busy machine. */
+const BUILD_TIMEOUT_MS = 30_000;
+
 const TEMPLATE = [
     "<html><head><title>{{title}}</title></head>",
     '<body><!-- demo:start --><a href="{{returnUrl}}">Return</a><!-- demo:end --></body></html>',
@@ -69,7 +72,7 @@ describe("renderPage", () => {
     });
 });
 
-describe("HtmlPagePlugin", () => {
+describe("HtmlPagePlugin", { timeout: BUILD_TIMEOUT_MS }, () => {
     let dir;
 
     beforeEach(() => {

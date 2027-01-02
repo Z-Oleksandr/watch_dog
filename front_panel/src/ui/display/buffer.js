@@ -2,95 +2,107 @@
 export const BUFFER_LIMIT = 42;
 
 /**
- * Scrollback for the teleprinter. Holds at most BUFFER_LIMIT lines and a
- * window of `rows` visible lines over them.
+ * What the teleprinter shows: a backlog of at most BUFFER_LIMIT lines, an
+ * optional live line below them that is still changing (being typed, or a
+ * choice being edited), and a window of `rows` lines over both.
+ *
+ * The window is placed by the number of lines hidden below it, so its bottom
+ * line stays put when the row count changes.
  */
 export class LineBuffer {
     #lines = [];
+    #live = null;
     #rows;
-    #start = 0;
-    #end = 0;
-    #scrolling = false;
+    #below = 0;
 
     /** @param {number} rows  Visible row count of the display. */
     constructor(rows) {
         this.#rows = Math.max(1, rows);
     }
 
+    /** Lines in the backlog, without the live line. */
     get length() {
         return this.#lines.length;
     }
 
     get isScrolling() {
-        return this.#scrolling;
+        return this.#below > 0;
     }
 
     addLine(text) {
-        if (this.#lines.length >= BUFFER_LIMIT) {
-            this.#lines.splice(0, this.#lines.length - BUFFER_LIMIT + 1);
-            this.#lines.push(text);
-            return;
-        }
         this.#lines.push(text);
-        if (this.#end - this.#start < this.#rows) {
-            this.#end += 1;
-        } else {
-            this.#start += 1;
-            this.#end += 1;
+        if (this.#lines.length > BUFFER_LIMIT) {
+            this.#lines.shift();
+            if (this.#below > this.#fullWindowLimit()) {
+                this.#below -= 1;
+            }
         }
     }
 
-    /** @returns {string[] | null} rows to render, or null when already at the top */
-    oneUp() {
-        if (this.#start === 0) {
-            return null;
-        }
-        this.#start -= 1;
-        this.#end -= 1;
-        this.#scrolling = true;
-        return this.#window();
+    /** Sets the live line, replacing the previous one. */
+    setLive(text) {
+        this.#live = text;
     }
 
-    /** @returns {string[] | null} rows to render, or null when already at the bottom */
-    oneDown() {
-        if (this.#end >= this.#lines.length) {
-            this.#scrolling = false;
-            return null;
-        }
-        this.#start += 1;
-        this.#end += 1;
-        if (this.#end === this.#lines.length) {
-            this.#scrolling = false;
-        }
-        return this.#window();
+    /** Moves the live line into the backlog, with `text` as its final wording. */
+    commitLive(text) {
+        this.#live = null;
+        this.addLine(text);
     }
 
     /**
-     * Snaps back to the live tail after scrolling. Returns the rows to render,
-     * or null when the view was not scrolled.
+     * Moves the window up a line, normally until the oldest line is its first.
+     * @param {boolean} [isTopHidden]  Whether wrapped lines leave no room for the
+     *     first line of the window. It then moves on, showing fewer lines.
+     * @returns {boolean} whether the window moved
      */
-    backToTail() {
-        if (!this.#scrolling) {
-            return null;
+    oneUp(isTopHidden = false) {
+        const limit = isTopHidden ? this.#all().length - 1 : this.#fullWindowLimit();
+        if (this.#below >= limit) {
+            return false;
         }
-        this.#scrolling = false;
-        this.#end = this.#lines.length;
-        this.#start = Math.max(0, this.#end - this.#rows);
-        return this.#window();
+        this.#below += 1;
+        return true;
+    }
+
+    /** @returns {boolean} whether the window moved */
+    oneDown() {
+        if (this.#below === 0) {
+            return false;
+        }
+        this.#below -= 1;
+        return true;
+    }
+
+    backToTail() {
+        this.#below = 0;
+    }
+
+    /** @param {number} rows */
+    resize(rows) {
+        this.#rows = Math.max(1, rows);
+        this.#below = Math.min(this.#below, this.#fullWindowLimit());
     }
 
     empty() {
         this.#lines = [];
-        this.#start = 0;
-        this.#end = 0;
-        this.#scrolling = false;
+        this.#live = null;
+        this.#below = 0;
     }
 
-    #window() {
-        const rows = [];
-        for (let i = 0; i < this.#rows; i++) {
-            rows.push(this.#lines[this.#start + i] ?? "");
-        }
-        return rows;
+    /** @returns {string[]} the lines in the window, top first, at most `rows` */
+    visible() {
+        const all = this.#all();
+        const end = all.length - this.#below;
+        return all.slice(Math.max(0, end - this.#rows), end);
+    }
+
+    #all() {
+        return this.#live === null ? this.#lines : [...this.#lines, this.#live];
+    }
+
+    /** How far the window can move up while it still shows `rows` lines. */
+    #fullWindowLimit() {
+        return Math.max(0, this.#all().length - this.#rows);
     }
 }

@@ -5,7 +5,7 @@
  *
  * Client -> engine: `{ "type": <REQUEST_TYPE>, "message": <non-negative int> }`
  * Engine -> client: every frame carries `data_type`; see DATA_TYPE. Values of
- * 6 and above are container output channels (see ./channels.js).
+ * FIRST_STREAM_CHANNEL and above are container output channels (see ./channels.js).
  */
 
 export const DATA_TYPE = Object.freeze({
@@ -25,6 +25,17 @@ export const REQUEST_TYPE = Object.freeze({
     START_CONTAINER_OUTPUT: "start_container_output",
     STOP_CONTAINER_OUTPUT: "stop_container_output",
 });
+
+/** Fields of a system info frame in wire order, which is also the display order. */
+export const SYSTEM_INFO_FIELDS = Object.freeze([
+    "system_name",
+    "kernel_version",
+    "cpu_arch",
+    "os_version",
+    "host_name",
+    "uptime",
+    "docker",
+]);
 
 const REQUEST_TYPES = new Set(Object.values(REQUEST_TYPE));
 
@@ -59,7 +70,9 @@ export function encodeRequest(type, message) {
 // ---------------------------------------------------------------------------
 
 const isNumber = (v) => typeof v === "number" && Number.isFinite(v);
+const isPositive = (v) => isNumber(v) && v > 0;
 const isString = (v) => typeof v === "string";
+const isBoolean = (v) => typeof v === "boolean";
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 const isNumberArray = (v) => Array.isArray(v) && v.every(isNumber);
 const isNullableNumberArray = (v) => Array.isArray(v) && v.every((n) => n === null || isNumber(n));
@@ -80,6 +93,17 @@ function isPerDisk(values, disks) {
     return isNullableNumberArray(values) && values.length === disks.length;
 }
 
+function isBattery(v) {
+    return (
+        isObject(v) &&
+        isNumber(v.percent) &&
+        v.percent >= 0 &&
+        v.percent <= 100 &&
+        isBoolean(v.external_power) &&
+        isBoolean(v.charging)
+    );
+}
+
 function validateTopology(f) {
     if (!Number.isInteger(f.num_cpus) || f.num_cpus < 1) return invalid("num_cpus");
     if (!isNumberArray(f.disks_space)) return invalid("disks_space");
@@ -98,6 +122,7 @@ function validateTopology(f) {
     if (f.disks_temp_warning !== undefined && !isPerDisk(f.disks_temp_warning, f.disks_space)) {
         return invalid("disks_temp_warning");
     }
+    if (f.has_battery !== undefined && !isBoolean(f.has_battery)) return invalid("has_battery");
     return valid(f);
 }
 
@@ -107,6 +132,9 @@ function validateStats(f) {
     if (!isNumberArray(f.disks_used_space)) return invalid("disks_used_space");
     if (!isNumber(f.network_received)) return invalid("network_received");
     if (!isNumber(f.network_transmitted)) return invalid("network_transmitted");
+    if (f.network_interval_ms !== undefined && !isPositive(f.network_interval_ms)) {
+        return invalid("network_interval_ms");
+    }
     if (!isNumber(f.uptime)) return invalid("uptime");
     if (f.temperatures !== undefined && !isNumberArray(f.temperatures))
         return invalid("temperatures");
@@ -115,6 +143,9 @@ function validateStats(f) {
         !isPerDisk(f.disks_temperatures, f.disks_used_space)
     ) {
         return invalid("disks_temperatures");
+    }
+    if (f.battery !== undefined && f.battery !== null && !isBattery(f.battery)) {
+        return invalid("battery");
     }
     return valid(f);
 }

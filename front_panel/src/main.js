@@ -65,6 +65,7 @@ async function main() {
     getTheme();
     const reducedMotion = prefersReducedMotion();
 
+    const info = new InfoDisplay(requireElement(".display"));
     const displayRoot = requireElement(".display_2");
     const display = new Display(displayRoot, { isMobile: isMobile(), reducedMotion });
     attachDisplayScroll(displayRoot, display);
@@ -76,8 +77,8 @@ async function main() {
         ram: requireElement("#ram-gauge"),
         netDown: requireElement("#net-down-gauge"),
         netUp: requireElement("#net-up-gauge"),
+        battery: requireElement("#battery-gauge"),
     });
-    const info = new InfoDisplay(requireElement(".display"));
 
     const controlsRoot = requireElement(".control2");
     const controlsLoading = createControls(controlsRoot, display);
@@ -179,7 +180,7 @@ async function main() {
                 announceConnected();
             }
         } else if (state === STATE.CLOSED) {
-            streams.clear();
+            portals.loseStreams();
             if (boot.hasRun) {
                 display.writeLine("WebSocket connection closed");
                 panel.zero();
@@ -203,6 +204,7 @@ async function main() {
         transport,
         stores,
         streams,
+        portals,
         display,
         panel,
         controls,

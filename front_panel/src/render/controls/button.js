@@ -3,20 +3,23 @@ export const PRESS_DELAY_MS = 200;
 
 /**
  * A push button in the 3D panel. Holds a default action/label (set once at
- * boot) and a current one that features swap in and out.
+ * boot) and a current one that features swap in and out. `onChange` runs when
+ * its animation starts, so the on-demand renderer picks it up.
  */
 export class Button {
     #defaultAction = null;
     #defaultLabel = null;
     #action = null;
     #timer = null;
+    #onChange;
 
-    constructor(number, model, animation, mixer, label) {
+    constructor(number, model, animation, mixer, label, { onChange = () => {} } = {}) {
         this.number = number;
         this.model = model;
         this.animation = animation;
         this.mixer = mixer;
         this.label = label;
+        this.#onChange = onChange;
     }
 
     get hasAction() {
@@ -53,6 +56,7 @@ export class Button {
             this.animation.paused = false;
             this.animation.play();
             this.animation.reset();
+            this.#onChange();
         }
         if (!this.#action) {
             return false;

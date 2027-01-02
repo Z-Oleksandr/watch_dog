@@ -1,12 +1,17 @@
-import { channelFor } from "../protocol/channels.js";
+import { FIRST_STREAM_CHANNEL } from "../protocol/channels.js";
 
 /**
  * Tracks which container output streams the panel has asked for, keyed by
- * their channel. Replaces the parallel `count`/`channels`/`list` fields.
+ * their channel. A container is known by its name, because its index changes
+ * from list to list. Its stream stays registered while the window is open, also
+ * without a connection, so that the next request continues there. No channel is
+ * given out twice, so that late lines and the late end of a closed stream
+ * cannot reach a newer one.
  */
 export class StreamRegistry {
     #streams = new Map();
     #names = new Map();
+    #nextChannel = FIRST_STREAM_CHANNEL;
 
     /** @param {Record<string, string>} list  Container index -> name, as sent by the engine. */
     setContainerNames(list) {
@@ -23,18 +28,19 @@ export class StreamRegistry {
     }
 
     /**
-     * Registers a stream for a container and returns its channel. Registering
-     * twice is idempotent.
-     * @param {number} index
+     * Registers a stream for a container and returns its channel: a new one, or
+     * the one the container already has.
+     * @param {number} index  Position in the last list of containers.
      */
     open(index) {
-        const channel = channelFor(index);
-        if (!this.#streams.has(channel)) {
-            this.#streams.set(channel, {
-                index,
-                name: this.#names.get(index) ?? `container ${index}`,
-            });
+        const name = this.#names.get(index) ?? `container ${index}`;
+        for (const [channel, streamName] of this.#streams) {
+            if (streamName === name) {
+                return channel;
+            }
         }
+        const channel = this.#nextChannel++;
+        this.#streams.set(channel, name);
         return channel;
     }
 
@@ -47,8 +53,7 @@ export class StreamRegistry {
     }
 
     nameFor(channel) {
-        const entry = this.#streams.get(channel);
-        return entry ? entry.name : null;
+        return this.#streams.get(channel) ?? null;
     }
 
     get size() {
@@ -57,9 +62,5 @@ export class StreamRegistry {
 
     channels() {
         return [...this.#streams.keys()];
-    }
-
-    clear() {
-        this.#streams.clear();
     }
 }

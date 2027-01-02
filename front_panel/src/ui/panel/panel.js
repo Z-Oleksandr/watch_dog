@@ -2,28 +2,25 @@ import { DecoGauge } from "../../render/gauge/deco_gauge.js";
 import { GaugeCluster } from "../../render/gauge/gauge_cluster.js";
 import { percentZones } from "../../render/gauge/drawing.js";
 import { log } from "../../util/logger.js";
+import { readFlag, writeFlag } from "../../util/storage.js";
+import { createBatteryGauge, showBattery } from "./battery_dial.js";
 import { driveReading, sameTemps, summarizeDriveTemps } from "./drive_temps.js";
-import {
-    NET_BASE_MAX,
-    distributeThreads,
-    groupSensors,
-    netZones,
-    tempClusterOptions,
-} from "./layout.js";
+import { distributeThreads, groupSensors, tempClusterOptions } from "./layout.js";
+import { NetworkGauge } from "./network_dial.js";
 import { buildUnavailableSection } from "./unavailable_section.js";
 
-const NET_WIDE_MAX = 1000;
-const NET_TEST_KBPS = 999_000;
 const MOBILE_BREAKPOINT_PX = 768;
 const MAX_CPU_CLUSTERS_DESKTOP = 4;
 const MAX_CPU_CLUSTERS_MOBILE = 2;
+/** Remembered so that a reload lays the row out for the battery before the engine reports it. */
+const HAS_BATTERY_KEY = "wd_has_battery";
 
 const round = (v) => Math.round(v);
 
 /**
  * The gauge dashboard: CPU, temperature and storage clusters plus RAM and
- * network dials. Built once with placeholders, rebuilt from the topology
- * frame, and updated from stats frames.
+ * network dials, and a battery dial on machines that have one. Built once with
+ * placeholders, rebuilt from the topology frame, and updated from stats frames.
  */
 export class Panel {
     #roots;
@@ -32,6 +29,7 @@ export class Panel {
     #storageCluster = null;
     #ramGauge = null;
     #netGauges = [];
+    #batteryGauge = null;
     #tempPlacard = null;
     #cpuDistribution = [];
     #tempGroups = [];
@@ -42,7 +40,8 @@ export class Panel {
 
     /**
      * @param {{ cpu: HTMLElement, temp: HTMLElement, storage: HTMLElement,
-     *           ram: HTMLElement, netDown: HTMLElement, netUp: HTMLElement }} roots
+     *           ram: HTMLElement, netDown: HTMLElement, netUp: HTMLElement,
+     *           battery: HTMLElement }} roots
      */
     constructor(roots) {
         this.#roots = roots;
@@ -64,6 +63,7 @@ export class Panel {
             data.init_ram_total,
             data.temp_sensors,
             data.disks_temp_warning,
+            Boolean(data.has_battery),
         ]);
         if (key === this.#topologyKey) {
             return;
@@ -122,6 +122,8 @@ export class Panel {
         });
 
         this.#netGauges = this.#buildNetGauges();
+        writeFlag(HAS_BATTERY_KEY, Boolean(data.has_battery));
+        this.#batteryGauge = this.#buildBatteryGauge(data.has_battery);
 
         this.#diskTempWarnings = data.disks_temp_warning ?? [];
         const diskMembers = data.disks_space.map((space, i) => ({
@@ -147,6 +149,7 @@ export class Panel {
                           format: round,
                       },
             members: diskMembers,
+            stacked: true,
         });
     }
 
@@ -180,15 +183,15 @@ export class Panel {
         this.#storageCluster.setValues(data.disks_used_space.map((used) => used / 1000));
         this.#applyDiskTemps(data.disks_temperatures);
 
-        const received = this.#netTesting ? NET_TEST_KBPS : data.network_received;
-        const transmitted = this.#netTesting ? NET_TEST_KBPS : data.network_transmitted;
-        [received, transmitted].forEach((kbps, i) => {
-            const gauge = this.#netGauges[i];
-            if (kbps > NET_BASE_MAX * 1000 && gauge.maxValue !== NET_WIDE_MAX) {
-                gauge.setMax(NET_WIDE_MAX, { zones: netZones(NET_WIDE_MAX) });
-            }
-            gauge.set(kbps / 1000);
-        });
+        [data.network_received, data.network_transmitted].forEach((rate, i) =>
+            this.#netGauges[i].showTraffic(rate, {
+                intervalMs: data.network_interval_ms,
+                isTesting: this.#netTesting,
+            })
+        );
+        if (this.#batteryGauge) {
+            showBattery(this.#batteryGauge, data.battery ?? null);
+        }
     }
 
     sweep() {
@@ -199,7 +202,11 @@ export class Panel {
     zero() {
         this.#lastDiskTemps = null;
         this.#clusters().forEach((c) => c.zero());
-        this.#gauges().forEach((g) => g.set(0));
+        this.#ramGauge?.set(0);
+        this.#netGauges.forEach((g) => g.reset());
+        if (this.#batteryGauge) {
+            showBattery(this.#batteryGauge, null);
+        }
     }
 
     setNetTesting(state) {
@@ -228,23 +235,20 @@ export class Panel {
     }
 
     #gauges() {
-        return [this.#ramGauge, ...this.#netGauges].filter(Boolean);
+        return [this.#ramGauge, ...this.#netGauges, this.#batteryGauge].filter(Boolean);
     }
 
     #buildNetGauges() {
         return [
-            ["Down", this.#roots.netDown],
-            ["Up", this.#roots.netUp],
-        ].map(
-            ([label, root]) =>
-                new DecoGauge(root, {
-                    label,
-                    unit: "Mb",
-                    max: NET_BASE_MAX,
-                    zones: netZones(NET_BASE_MAX),
-                    format: round,
-                })
-        );
+            new NetworkGauge(this.#roots.netDown, "Down"),
+            new NetworkGauge(this.#roots.netUp, "Up"),
+        ];
+    }
+
+    /** The slot is shown first, so that the dial is drawn at its final size. */
+    #buildBatteryGauge(hasBattery) {
+        this.#roots.battery.hidden = !hasBattery;
+        return hasBattery ? createBatteryGauge(this.#roots.battery) : null;
     }
 
     #buildDefault() {
@@ -266,6 +270,7 @@ export class Panel {
             format: round,
         });
         this.#netGauges = this.#buildNetGauges();
+        this.#batteryGauge = this.#buildBatteryGauge(readFlag(HAS_BATTERY_KEY));
         this.#storageCluster = new GaugeCluster(this.#roots.storage, {
             id: "storage",
             title: "Storage",
@@ -284,6 +289,7 @@ export class Panel {
             this.#tempCluster =
             this.#storageCluster =
             this.#ramGauge =
+            this.#batteryGauge =
             this.#tempPlacard =
                 null;
         this.#netGauges = [];

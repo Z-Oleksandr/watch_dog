@@ -74,7 +74,7 @@ The engine reads three environment variables, all optional:
 
 The engine stops cleanly on `SIGINT` and `SIGTERM`, closing open browser connections with a proper close frame first, so `pm2 restart watch_dog` and `pm2 stop watch_dog` are safe.
 
-Note: the set of disks and temperature sensors is detected once when the engine starts. If you attach a new drive, restart the engine to have it appear on the panel.
+Note: the set of disks, temperature sensors, network interfaces and batteries is detected once when the engine starts. If you attach a new drive or network adapter, restart the engine to have it appear on the panel.
 
 ### Reverse proxies and other origins
 
@@ -116,6 +116,33 @@ A disk on LVM, LUKS or software RAID shows the hottest drive beneath it, against
 - ZFS datasets and network shares have no single drive behind them and show no temperature.
 
 Temperature section gauges turn their reading red at 90 °C, or earlier for a sensor whose critical value is low (at 85 % of it, where its red zone starts). The summary turns red whenever any sensor does.
+
+### Network gauges
+
+"Down" and "Up" show the current transfer rate in megabits per second (Mb/s), the unit internet plans and network links are rated in. Each dial follows its own traffic and ends at 10, 100, 1000 or 10,000 Mb/s. It widens as soon as a rate passes the end by more than a tenth (for 10,000 Mb/s, twice in a row), and narrows once 30 seconds of traffic have fitted a smaller range. Just past the end the needle rests there, while the digits show the actual rate.
+
+Only hardware interfaces are counted, because traffic through a bridge, bond, VLAN or VPN also passes a network card and would count twice:
+
+- Linux: interfaces that belong to a device, usually `eth*`, `en*` and `wl*`.
+- macOS: the `en*` interfaces (Ethernet, Wi-Fi and tethering).
+- If there is none, for example inside a container, every interface except loopback is counted.
+- Windows: every interface is counted, so VPN and virtual switch traffic can show up twice.
+
+Loopback traffic is never counted. On Linux and macOS with a hardware interface, traffic between containers on the same machine, AirDrop (`awdl0`) and dial-up links (`ppp0`) are not counted either.
+
+Recordings contain the same totals, so a recording made by an older version can show higher rates, as those included loopback and virtual interfaces.
+
+### Docker log windows
+
+"docker log" opens a window that follows the output of a running container. Drag it by its title, and resize it at the right edge, the bottom edge or the lower right corner; with the corner focused, the arrow keys do the same. `_` minimizes it to the bottom of the screen. A window stays in place while the page scrolls, and always inside the browser window.
+
+It follows new lines only while it is scrolled to the end, so scroll up to read in peace. It keeps the last 500 lines. Selecting a container that already has a window brings that window to the front. After a lost connection or a restart of the container, select it again to go on. The engine sends the last 100 lines then, so if more were written meanwhile, the older ones are missing.
+
+### Battery gauge
+
+On a machine with an internal battery, a fourth gauge in the top row shows its charge, refreshed every 10 seconds. Two batteries are shown as one, weighted by capacity. A small, glowing `AC` above the needle hub means that the charger is connected, and a `+` after the charge (`64 % +`) that the battery is charging. The number turns red at 20 % and below while the charger is not connected, and reads `--` while the battery cannot be read. A battery that does not answer within 5 seconds when the engine starts is not shown; restart the engine to look again. Batteries of mice, keyboards and other accessories are not shown. On Windows, a UPS connected by USB can be taken for a battery.
+
+On Linux, some batteries report neither charging nor discharging when a charge limit holds them ("Unknown"). The panel then shows `AC`, even if the charger is not connected.
 
 ## Instruction manual:
 

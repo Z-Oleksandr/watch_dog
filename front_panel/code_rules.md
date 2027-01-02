@@ -331,19 +331,28 @@ The wire format is owned jointly with the engine. It is documented here and in t
 | 3           | Log file list                             | On request             |
 | 4           | Log file data (CPU/RAM + net series)      | On request             |
 | 5           | Container list                            | On request             |
-| ≥ 6         | Container output stream on a channel      | Streaming              |
+| ≥ 1000      | Container output stream on a channel      | Streaming              |
 
 Drive temperatures ride on existing frames: `disks_temp_warning` (topology) and
 `disks_temperatures` (stats, refreshed every 30th frame) are optional per-disk
 °C arrays aligned with `disks_space`, with `null` for a disk without a sensor.
 The validator rejects a length mismatch; the panel skips unchanged values.
 
+The battery does the same: `has_battery` (topology) and `battery` (stats, refreshed
+every 10th frame) are both optional and missing on a machine without one. `battery`
+is `null` after a failed read, otherwise `{ percent, external_power, charging }` with
+`percent` from 0 to 100.
+
+`network_interval_ms` (stats) is the time over which `network_received` and
+`network_transmitted` were counted. A rate divides by it. Older engines do not send
+it; the panel then assumes one second.
+
 ### Rules
 
 1. **One protocol module.** `protocol/messages.js` holds the `DATA_TYPE` and `REQUEST_TYPE` constants and a validator per frame type. No other file spells `data_type` or a request string.
 2. **Validate every inbound frame before use.** A validator checks the presence and JS type of each field the handler reads, and array lengths against the topology (`temperatures.length === temp_sensors.length`). On failure: log at `warn` with the frame, drop it. Never throw from a validator.
 3. **Unknown `data_type` is not an error.** It is logged once at `debug` and dropped. Forward compatibility with a newer engine matters because the engine is a separate release artifact.
-4. **Never encode structure into a number.** The channel derivation `Number(`${index}99899${channel}`)` is a load-bearing convention with the engine. It is centralized in one function with a doc-comment pointing at the engine decoder, and covered by a unit test. Any future protocol change replaces it with explicit fields.
+4. **Never encode structure into a number.** The start request `Number(`${index}99899${channel}`)` is a load-bearing convention with the engine. It is centralized in one function with a doc-comment pointing at the engine decoder, and covered by a unit test. Any future protocol change replaces it with explicit fields.
 5. **Dispatch by table, not by chain:**
 
 ```js
@@ -548,7 +557,7 @@ The dashboard runs 24/7 on a wall-mounted device. Leaks that take a day to matte
 
 ### Bounded Everything
 
-1. The teleprinter buffer (42 lines), portal log containers, and any queue have a hard cap. Portal logs drop the oldest DOM rows beyond `MAX_PORTAL_LINES` (e.g. 500). Container output is unbounded on the engine side; the client must not mirror that.
+1. The teleprinter buffer (42 lines), portal log containers, and any queue have a hard cap. Portal logs drop the oldest DOM rows beyond `MAX_LOG_LINES` (500). Container output is unbounded on the engine side; the client must not mirror that.
 2. Text queues waiting on the typing animation are capped. If the operator triggers 40 lines while one is typing, coalesce or drop with a "..." marker.
 3. No per-message allocation of large objects. Reuse typed arrays for series data; reuse `Path2D` for static gauge geometry.
 
@@ -603,7 +612,7 @@ Canvas, three.js, and Chart.js render modules import `theme` and never contain a
 
 1. Every animation respects `@media (prefers-reduced-motion: reduce)`.
 2. Animate `transform` and `opacity` only. Never animate `width`, `height`, `top`, `left`, or `box-shadow` in a loop.
-3. Breakpoints at `≤ 768px` (phone: single column) and `≤ 1200px` (tablet: two columns) at minimum. The panel is designed to be opened from a phone on the LAN.
+3. Breakpoints at `< 768px` (phone: single column; `MOBILE_BREAKPOINT_PX` in `panel.js` is the same width) and `≤ 1200px` (tablet: two columns) at minimum. The panel is designed to be opened from a phone on the LAN.
 4. `overflow-y: hidden` on `body` is acceptable only with an in-app scroll surface that works on touch. Verify on a real phone, not just DevTools.
 
 ---
@@ -834,18 +843,25 @@ What remains, ordered by value:
    simulated engine in `src/demo/` already drives the real `Transport` in a
    Vitest test; a Playwright run against the `build:demo` output would cover
    the rendered flows on every PR.
-3. **Renderer tests.** `DecoGauge`, `ControlPanel` and the chart window have no
-   automated coverage; they need a canvas mock or visual snapshots.
-4. **System info layout at narrow widths.** The "specifications" plaque overlaps
-   the first row of the right column below ~900 px; the columns should start
-   below the plaque.
-5. **Container channel 0.** The wire convention gives container 0 the same
-   `data_type` as the topology frame. The dispatcher disambiguates by
-   `log_line`; a future protocol revision should give streams their own
-   `data_type` and carry the channel as a field.
+3. **Renderer tests.** The chart window has no automated coverage, and the tests
+   of `DecoGauge` and `ControlPanel` run on a fake canvas (`test/fake_canvas.js`)
+   that does not check what is drawn; that needs visual snapshots.
+4. **Container numbers are shared.** The engine keeps one list of containers for
+   all clients and numbers it anew on every request. A second browser asking for
+   the list between another one's list and choice can shift the numbers. A future
+   protocol revision should start a stream by container id, give streams their
+   own `data_type` and carry the channel as a field.
 
 ### Conventions Established
 
+- Container windows live in `.portal-layer`, which covers the page without taking
+  clicks. A window is raised by `z-index` and never moved in the DOM, because a
+  moved element loses its scroll position and its focus.
+- A container is known by its name, and its index is used only in the start
+  request. `StreamRegistry` gives every stream a channel of its own, from 1000
+  upwards, and never uses one twice.
+- `LogView` writes at most ten times a second and owns the reading place. Whatever
+  changes the size of a log notes the place before and shows it again afterwards.
 - `main.js` is the only module with side effects at import; everything else
   exports classes or functions and is constructed there.
 - Frames are validated in `protocol/messages.js` before any handler runs; a
@@ -853,6 +869,13 @@ What remains, ordered by value:
 - Every listener group is owned by an `AbortController`; `destroy()` aborts it.
 - Colors and fonts in canvas, WebGL and chart code come from `util/theme.js`,
   which reads the `:root` custom properties in `deco.css`.
+- The 3D panel renders on demand. Whatever changes its look calls its `onChange`,
+  which requests a frame; callers of `assign()`, `press()` or `toggle()` do not.
+- The top gauges and the teleprinter share the height that the other panels of
+  the centre column leave (`.vitals-row` and `.display_2` in `deco.css`); the
+  specifications take their height from the number of rows.
+- `LineBuffer` holds everything the teleprinter shows. `Display` changes it and
+  then renders, and never reads text back from its rows.
 - `__DEV__` gates the query-string mocks, the `?ws=` endpoint override and the
   `window.__watchdog` hook used by headless checks; none exist in production.
 - `__DEMO__` gates the simulated engine; it is true only in `build:demo`,
@@ -864,4 +887,4 @@ What remains, ordered by value:
 
 ---
 
-**Last Updated**: 2026-12-31
+**Last Updated**: 2027-01-01

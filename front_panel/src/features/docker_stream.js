@@ -11,7 +11,7 @@ const LIST_TIMEOUT_MS = 5000;
  * @param {() => void} onDone
  */
 export async function startContainerStdout(ctx, onDone) {
-    const { display, controls, transport, streams, stores } = ctx;
+    const { display, controls, transport, streams, portals, stores } = ctx;
 
     display.writeLine("Getting containers list...");
     let frame;
@@ -60,8 +60,9 @@ export async function startContainerStdout(ctx, onDone) {
     controls.buttons[2].assign(() => {
         const index = indexAt(position);
         display.pendingChoice(`Container ${index} selected`, true);
-        streams.open(index);
-        const message = encodeStreamRequest(index);
+        const channel = streams.open(index);
+        portals.show(channel);
+        const message = encodeStreamRequest(index, channel);
         display.writeLine(`Sending request: ${REQUEST_TYPE.START_CONTAINER_OUTPUT} ${message}`);
         if (!transport.send(REQUEST_TYPE.START_CONTAINER_OUTPUT, message)) {
             display.writeLine("Request not sent: no connection to engine");

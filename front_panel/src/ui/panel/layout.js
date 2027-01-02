@@ -1,9 +1,6 @@
 import { getTheme } from "../../util/theme.js";
 import { friendlySensorName } from "./sensor_names.js";
 
-/** Network dials read up to this many Mb/s until traffic exceeds it. */
-export const NET_BASE_MAX = 500;
-
 /** Dial range for a sensor that reports no critical value, in °C. */
 const TEMP_FALLBACK_CRITICAL = 105;
 /** Temperature readouts turn ruby at this, or earlier for sensors with a low critical value. */
@@ -29,19 +26,6 @@ export function tempZones(critical) {
         { from: 0, to: 0.7 * critical, color: theme.emerald },
         { from: 0.7 * critical, to: 0.85 * critical, color: theme.amber },
         { from: 0.85 * critical, to: critical, color: theme.ruby },
-    ];
-}
-
-/** A plain green band up to the base range; amber and red near a wider maximum. */
-export function netZones(max) {
-    const theme = getTheme();
-    if (max <= NET_BASE_MAX) {
-        return [{ from: 0, to: max, color: theme.emerald }];
-    }
-    return [
-        { from: 0, to: 0.8 * max, color: theme.emerald },
-        { from: 0.8 * max, to: 0.9 * max, color: theme.amber },
-        { from: 0.9 * max, to: max, color: theme.ruby },
     ];
 }
 

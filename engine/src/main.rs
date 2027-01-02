@@ -8,12 +8,15 @@ use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
+mod battery;
+mod battery_monitor;
 mod config;
 mod disk_temps;
 mod docker_mon;
 mod helpers;
 mod logfiles;
 mod logging;
+mod net_interfaces;
 mod sampler;
 mod system_info;
 mod system_stats;
@@ -34,11 +37,13 @@ async fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
+    let has_battery = battery_monitor::detect(battery::is_present).await;
+
     // The machine is enumerated once. Everything downstream indexes readings
     // against this snapshot, so it must not be rebuilt while the engine runs.
     // Probing reads sysfs and procfs (and queries every drive's sensor), so
     // it runs on the blocking pool like every other hardware read.
-    let probed = match tokio::task::spawn_blocking(topology::probe).await {
+    let probed = match tokio::task::spawn_blocking(move || topology::probe(has_battery)).await {
         Ok(probed) => probed,
         Err(e) => {
             error!("The topology probe task failed: {}", e);

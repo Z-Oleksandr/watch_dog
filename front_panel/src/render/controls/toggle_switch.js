@@ -1,18 +1,23 @@
 import { PRESS_DELAY_MS } from "./button.js";
 
-/** A two-position switch with an `on` and an `off` action. */
+/**
+ * A two-position switch with an `on` and an `off` action. `onChange` runs when
+ * its animation starts, also when a feature flips it without a click.
+ */
 export class ToggleSwitch {
     #defaultActions = null;
     #defaultLabel = null;
     #actions = null;
     #timer = null;
+    #onChange;
 
-    constructor(number, model, animation, mixer, label) {
+    constructor(number, model, animation, mixer, label, { onChange = () => {} } = {}) {
         this.number = number;
         this.model = model;
         this.animation = animation;
         this.mixer = mixer;
         this.label = label;
+        this.#onChange = onChange;
         this.state = false;
     }
 
@@ -47,6 +52,7 @@ export class ToggleSwitch {
             this.animation.timeScale = this.state ? 1 : -1;
             this.animation.paused = false;
             this.animation.play();
+            this.#onChange();
         }
         if (!this.#actions) {
             return Promise.resolve(false);
