@@ -777,7 +777,7 @@ module.exports = (env, argv) => {
 
 ### Scripts & Versions
 
-1. `engines.node` in `package.json` pins the supported major (`>=22`), and an `.nvmrc` matches CI's `node-version`.
+1. `engines.node` in `package.json` pins the supported major (`>=22`) for running a release, and an `.nvmrc` matches CI's `node-version`. Build tools may need a newer minor: `webpack-cli` 8 needs Node 22.18. That belongs in the README, not in `engines`, because people who run a release install no build tools.
 2. Script names are `kebab-case` and consistent: `build`, `build:dev`, `start`, `lint`, `format`, `test`, `launch:linux|windows|macos`. No `buildAndLaunch_lin` next to `watch_dog_win`.
 3. Scripts that need a platform-specific command use a small Node script, not `start` vs `chmod +x` duplicated per OS.
 4. `dist/` is in `.gitignore` and never committed. Release archives are built by CI.
