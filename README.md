@@ -27,7 +27,7 @@ The panel shows, live in the browser:
 
 1. Download `watch_dog-vX.Y.Z-full.tar.gz` from the [GitHub Releases](https://github.com/Z-Oleksandr/watch_dog/releases) page.
 2. Unpack it: `tar -xzf watch_dog-vX.Y.Z-full.tar.gz`. All binaries in the release are packed inside the archives: the full bundle ships with the front-end already built and prebuilt engine binaries for Linux (x86_64), Windows (x86_64) and macOS (arm64) in `engine/app_linux|app_windows|app_macos`. The standalone `engine-*` archives contain just the engine executable for that platform, for updating an existing installation.
-3. Move to front_panel dir `cd front_panel/`
+3. Move to front_panel dir `cd watch_dog/front_panel/`
 4. Execute `npm ci --omit=dev`
 5. Execute `npm run watch_dog` (works on Linux, Windows and macOS; the older `watch_dog_win` / `watch_dog_mac` names still work as aliases)
 6. In browser open `http://localhost:9000`
@@ -37,7 +37,7 @@ P.S.: for drive temps see [Drive temperatures](#drive-temperatures).
 ### Steps (from source):
 
 1. Clone the project.
-2. Either download the engine archive for your platform from [Releases](https://github.com/Z-Oleksandr/watch_dog/releases) and unpack it into `engine/app_linux/` (or `app_windows/` / `app_macos/`), for example `tar -xzf engine-linux-x86_64-vX.Y.Z.tar.gz -C engine/app_linux/`, or build it yourself with `cd engine && cargo build --release` and use `npm run launch` later instead of `npm run watch_dog`. On macOS, if the build reports `'libproc.h' file not found`, run `export SDKROOT="$(xcrun --show-sdk-path)"` first.
+2. Either download the engine archive for your platform from [Releases](https://github.com/Z-Oleksandr/watch_dog/releases) and unpack it into `engine/app_linux/` (or `app_windows/` / `app_macos/`), for example `mkdir -p engine/app_linux && tar -xzf engine-linux-x86_64-vX.Y.Z.tar.gz -C engine/app_linux/`, or build it yourself with `cd engine && cargo build --release` and use `npm run launch` later instead of `npm run watch_dog`. On macOS, if the build reports `'libproc.h' file not found`, run `export SDKROOT="$(xcrun --show-sdk-path)"` first.
 3. Move to front_panel dir `cd front_panel/`
 4. Execute `npm ci`
 5. Execute `npm run build`
@@ -49,17 +49,19 @@ P.S.: for drive temps see [Drive temperatures](#drive-temperatures).
 And that is basically it, **however** that is more of a test run. In order to fulfill the main purpose of the app it has to run in the background on a server (as an example we will take a server running a linux OS) and be accessible at any time from any other device in the local network (it could also be set up to only be accessible from one specific device, but we will save that for later).
 
 1. This step remains the same => download and unpack the release (or clone and build from source).
-2. If the server has SATA drives (HDD or SATA SSD), load the `drivetemp` kernel module so their temperatures can be shown, now and on every boot: `sudo modprobe drivetemp && echo drivetemp | sudo tee /etc/modules-load.d/drivetemp.conf`. NVMe drives need nothing. This is the only step that needs root; the app itself runs as a normal user. See [Drive temperatures](#drive-temperatures).
+2. If the server has SATA drives (HDD or SATA SSD), load the `drivetemp` kernel module so their temperatures can be shown, now and on every boot: `sudo modprobe drivetemp && echo drivetemp | sudo tee /etc/modules-load.d/drivetemp.conf`. NVMe drives need nothing. This step needs root; the app itself runs as a normal user. See [Drive temperatures](#drive-temperatures).
 3. Choose a process manager, which will allow the app to run in the background, for example pm2 (a process manager for Node.js apps)
 4. Execute `npm install -g pm2`
-5. Move to front_panel dir `cd front_panel/`
-6. Execute `npm ci --omit=dev` (from a release) or `npm ci && npm run build` (from source)
+5. Move to front_panel dir `cd watch_dog/front_panel/`
+6. Execute `npm ci --omit=dev` (from a release) or `npm install && npm run build` (from source)
 7. Start the app `pm2 start npm --name watch_dog -- run watch_dog`
 8. If you have firewall enabled, allow access at port 9000: `ufw allow 9000`. The browser talks to the engine through the front panel (`/ws`), so port 8999 stays closed; the launcher binds the engine to `127.0.0.1` only.
 9. Now you can access the app from any device in your local network at `http://<server-private-ip>:9000`
-10. To have pm2 automatically run on system startup execute: `pm2 startup`
+10. To have pm2 automatically run on system startup execute: `pm2 startup`, run the command it prints, and then `pm2 save`, so that the app is started too
 
 Note: the launcher makes the engine binary executable itself. If that fails (read-only filesystem), run `chmod +x engine/app_linux/engine` from the project root.
+
+Note: the panel has no login. Anyone who can open it also sees the names of the running processes and the output of the docker containers.
 
 ### Front panel configuration (optional)
 
@@ -86,20 +88,18 @@ The engine reads three environment variables, all optional:
 
 The engine stops cleanly on `SIGINT` and `SIGTERM`, closing open browser connections with a proper close frame first, so `pm2 restart watch_dog` and `pm2 stop watch_dog` are safe.
 
-Note: the set of disks, temperature sensors, network interfaces, GPUs and batteries is detected once when the engine starts. If you attach a new drive, network adapter or GPU, restart the engine to have it appear on the panel.
+Note: the set of disks, temperature sensors, network interfaces, GPUs and batteries is detected once when the engine starts. If you attach a new drive, restart the engine to have it appear on the panel.
 
 ### Reverse proxies and other origins
 
-Any website can ask a browser to connect to an address in your network. The engine therefore accepts a browser connection only from watch_dog's own page: the host and port in the browser's address bar must be the ones the request was sent to. This works without configuration for `localhost`, IP addresses, `name.local`, your own domain name, mapped ports and SSH tunnels. Programs that are not browsers normally send no `Origin` header and are accepted as well.
+The engine accepts a browser only if the page comes from the panel itself. Without a reverse proxy there is nothing to configure. A reverse proxy has to forward WebSocket connections and pass the `Host` header on unchanged:
 
-A reverse proxy in front of the panel must pass the `Host` header on unchanged:
+- nginx: `proxy_set_header Host $http_host;`
+- Apache: `ProxyPreserveHost On`
 
-- **nginx** replaces it by default, also in the WebSocket example of its documentation. Add `proxy_set_header Host $http_host;` to the location. `$host` leaves out the port, so it only works on ports 80 and 443.
-- **Apache** replaces it by default. Set `ProxyPreserveHost On`.
+If the proxy cannot do that, or if the page is served from somewhere else than the panel, list the origin as the browser shows it, with scheme and port and without a path: `WATCH_DOG_ALLOWED_ORIGINS=https://panel.example.com`. Under pm2, a changed variable takes effect with `pm2 restart watch_dog --update-env`.
 
-If the proxy cannot do that, or if the page is served from somewhere else than the panel, list the origin exactly as the browser shows it, with scheme and port and without a path: `WATCH_DOG_ALLOWED_ORIGINS=https://panel.example.com`. Under pm2, a changed variable takes effect with `pm2 restart watch_dog --update-env`.
-
-If your own page is refused, the panel stays closed, the teleprinter keeps printing `Reconnecting in ...`, and the browser console reports a failed WebSocket connection (Chrome names the code, 403). The engine log then has a line `Refused a browser connection from ...` with the origin and the host it compared. It is written at most once a minute.
+If your own page is refused, the teleprinter keeps printing `Reconnecting in ...` and the engine log has a line `Refused a browser connection from ...` with the origin and the host it compared.
 
 ### Drive temperatures
 
@@ -117,49 +117,24 @@ A disk on LVM, LUKS or software RAID shows the hottest drive beneath it, against
 - macOS (Apple silicon): the internal SSD's temperature (the `NAND` sensor, also shown in the Temperature section as "SSD") is shown on the system disk. External drives show no temperature.
 - Windows: not supported yet.
 - NVMe drives work out of the box on kernel 5.5 or newer.
-- SATA drives need the `drivetemp` kernel module (setup step 2 above). To undo that step: `sudo rm /etc/modules-load.d/drivetemp.conf && sudo modprobe -r drivetemp`. The engine logs a hint at startup for every SATA drive without a sensor. After loading the module, restart the engine (`pm2 restart watch_dog`), since sensors are detected once at startup.
-- Reading a SATA drive's temperature sends it a SMART command, which on some HDDs resets the spin-down timer. Drives are only read while a panel is open, so disks can still spin down when nobody is watching.
+- SATA drives need the `drivetemp` kernel module (setup step 2 above). The engine logs a hint at startup for every SATA drive without a sensor. After loading the module, restart the engine (`pm2 restart watch_dog`), since sensors are detected once at startup.
+
+  To activate:
+  `sudo modprobe drivetemp && echo drivetemp | sudo tee /etc/modules-load.d/drivetemp.conf`
+
+  To undo:
+  `sudo rm /etc/modules-load.d/drivetemp.conf && sudo modprobe -r drivetemp`
+
+- Reading a SATA drive's temperature sends it a SMART command, which on some HDDs resets the spin-down timer. Drives are only read while a panel is open or a recording runs, so disks can still spin down when nobody is watching.
 - ZFS datasets and network shares have no single drive behind them and show no temperature.
 
 Temperature section gauges turn their reading red at 90 °C, or earlier for a sensor whose critical value is low (at 85 % of it, where its red zone starts). The summary turns red whenever any sensor does.
 
-### Network gauges
+### Other gauges
 
-"Down" and "Up" show the current transfer rate in megabits per second (Mb/s), the unit internet plans and network links are rated in. Each dial follows its own traffic and ends at 10, 100, 1000 or 10,000 Mb/s. It widens as soon as a rate passes the end by more than a tenth (for 10,000 Mb/s, twice in a row), and narrows once 30 seconds of traffic have fitted a smaller range. Just past the end the needle rests there, while the digits show the actual rate.
-
-Only hardware interfaces are counted, because traffic through a bridge, bond, VLAN or VPN also passes a network card and would count twice:
-
-- Linux: interfaces that belong to a device, usually `eth*`, `en*` and `wl*`.
-- macOS: the `en*` interfaces (Ethernet, Wi-Fi and tethering).
-- If there is none, for example inside a container, every interface except loopback is counted.
-- Windows: every interface is counted, so VPN and virtual switch traffic can show up twice.
-
-Loopback traffic is never counted. On Linux and macOS with a hardware interface, traffic between containers on the same machine, AirDrop (`awdl0`) and dial-up links (`ppp0`) are not counted either.
-
-Recordings contain the same totals, so a recording made by an older version can show higher rates, as those included loopback and virtual interfaces.
-
-### Docker log windows
-
-A window follows the output of a running container; [the manual](#follow-the-output-of-a-container) says how to open one. Drag it by its title, and resize it at the right edge, the bottom edge or the lower right corner; with the corner focused, the arrow keys do the same. `_` minimizes it to the bottom of the screen. A window stays in place while the page scrolls, and always inside the browser window.
-
-It follows new lines only while it is scrolled to the end, so scroll up to read in peace. It keeps the last 500 lines. Selecting a container that already has a window brings that window to the front. After a lost connection or a restart of the container, select it again to go on. The engine sends the last 100 lines then, so if more were written meanwhile, the older ones are missing.
-
-On Linux the user that runs the engine must be in the `docker` group. That gives the user the same power as root, so it is your choice; everything else works without it. Docker is looked for once, when the engine starts: if `DOCKER` in the specifications shows `false` although it is running, check the group and restart the engine. A new group counts only after the user has logged in again, and under pm2 only after `pm2 kill` and a new start of the app.
-
-### Battery gauge
-
-On a machine with an internal battery, a fourth gauge in the top row shows its charge, refreshed every 10 seconds. Two batteries are shown as one, weighted by capacity. A small, glowing `AC` above the needle hub means that the charger is connected, and a `+` after the charge (`64 % +`) that the battery is charging. The number turns red at 20 % and below while the charger is not connected, and reads `--` while the battery cannot be read. A battery that does not answer within 5 seconds when the engine starts is not shown; restart the engine to look again. Batteries of mice, keyboards and other accessories are not shown. On Windows, a UPS connected by USB can be taken for a battery.
-
-On Linux, some batteries report neither charging nor discharging when a charge limit holds them ("Unknown"). The panel then shows `AC`, even if the charger is not connected.
-
-### GPU gauge
-
-The gauge below the temperature shows how busy the GPU is, refreshed every second. It appears on macOS and on Linux with an AMD GPU (`amdgpu` driver); with any other GPU, and on Windows, the panel has no GPU gauge. With several GPUs the gauge shows the busiest one; select the heading to see each of them. The number reads `--` while a GPU cannot be read.
-
-- macOS: the gauge shows the larger of the two values the system offers. Light work in short bursts reads high, by 20 points or more in our measurements. While another monitor or a second engine reads the GPU too, the gauge can jump or read up to about 20 points too low or, with long jobs, too high.
-- Linux: **support for AMD GPUs was written from the documentation of the driver and tested with simulated files only. It has never run on a real card.** Reports are welcome. The engine does not wake a sleeping GPU to read it and shows 0 % for it. An idle GPU that may go to sleep is read only about every 7 seconds, so new work can show up that much later. The gauge covers graphics and computing, not the encoding and decoding of video.
-
-What single programs use is in the [list of processes](#show-the-heaviest-processes).
+- Network: "Down" and "Up" show the current transfer rate in megabits per second (Mb/s). The range of each dial follows the traffic.
+- GPU: the gauge below the temperature shows how busy the GPU is. It appears on macOS and on Linux with an AMD GPU (`amdgpu` driver); with several GPUs it shows the busiest one.
+- Battery: on a machine with an internal battery, a fourth gauge in the top row shows its charge. A glowing `AC` above the needle hub means that the charger is connected, and a `+` after the charge that the battery is charging.
 
 ## Instruction manual:
 
@@ -178,8 +153,8 @@ That's it - the process of recording logs has started.
 
 -   You can choose a previously created log file and display the data as a diagram.
 
-1. Press `get chart` button
-2. Using `+` and `-` buttons select the number of the log, which you want to display (`-` at the first one offers to cancel)
+1. Press `get chart` button (it is there while `functions` and `ext buttons` are off)
+2. Using `+` and `-` buttons select the number of the log, which you want to display
 3. Press `accept` button
 4. Press `show chart` button
 
@@ -187,7 +162,7 @@ That's it - a visual representation of the chosen log will be displayed.
 
 ### Display latest log on a chart
 
--   You can use a shortcut and directly display the latest available log. If a logging process is in progress, the log which is being created is displayed up to the last full minute. It appears about a minute after the start. The logging process will continue nonetheless.
+-   You can use a shortcut and directly display the latest available log. If a logging process is in progress - the state at the moment of request, of the log, which is being created, will be displayed. The logging process will continue nonetheless. A new log appears about a minute after its start.
 
 1. Flip the `ext buttons` toggle switch
 2. Press `latest log` button
@@ -200,37 +175,36 @@ That's it - a visual representation of the latest log will be displayed.
 
 1. Flip the `functions` toggle switch
 2. Press the `processes` button
-3. Press `by CPU` or `by RAM` to choose the order. Pressing the active one returns to the top of the list. On a machine with a GPU gauge there are three orders, and the buttons offer the two not in use: `sort by CPU`, `sort by GPU`, `sort by RAM`
-4. Press `stop list` (or flip the `functions` toggle switch) to get the earlier text back
+3. Press `by CPU` or `by RAM` to choose the order. On a machine with a GPU gauge the buttons offer the two orders not in use: `sort by CPU`, `sort by GPU` or `sort by RAM`
+4. Press `stop list` (or flip the `functions` toggle switch) to close the list
 
-The list holds the 40 heaviest processes and can be scrolled with the mouse wheel, by touch or with the arrow keys. The number in the header counts all processes, and `218 hidden` means that the engine may not read 218 of them. They come last whatever they use, so one of them can be the heaviest. On macOS these are the processes of other users, unless the engine runs as root. On Windows they are protected processes, unless it runs as administrator, and only the order by CPU is affected. In the order by GPU nothing is hidden on macOS; on Linux the processes of other users are, unless the engine runs as root with the right to inspect them (`CAP_SYS_PTRACE`, which containers do not have by default).
+The list holds the 40 heaviest processes and can be scrolled with the mouse wheel, by touch or with the arrow keys.
 
-- `CPU %`: 100 % is one core, as in `top` and Activity Monitor, so a program that uses several cores shows more than 100. The CPU gauge is different: there 100 % is the whole machine.
-- `GPU %`: 100 % is one GPU, as on the gauge. The column is only there on a machine with a GPU gauge. On macOS it can show less than the gauge, for two reasons. While several programs use the GPU at once, macOS counts the time in which their work overlaps for only one of them. So one program can show too little and another too much, and the first in the list is not always the cause of the load. And the work of a program that sets up a new queue on the GPU for every job is partly lost, or even reads 0.0. On Linux it includes the encoding and decoding of video, so it can show more than the gauge. The time a job waits behind another one counts too, so a program can show up to twice its use or more while others keep the GPU busy. `–` stands there for programs that compute with ROCm, for any program in the first moment after it started to use the GPU, and before kernel 5.19 for all programs that use it, since the driver does not tell their share.
-- `RAM MB`: resident memory on Linux, the working set on Windows, and the memory footprint on macOS, which is the value Activity Monitor shows. One MB is 1,000,000 bytes here, as on the RAM gauge. Activity Monitor and `top` count 1,048,576, so their numbers are about 5 % lower.
-- `–` means that the value is not known. A process that has just started shows its CPU after a few seconds, and Linux kernel threads have no memory of their own.
-- On a phone the running time and the PID are left out.
-
-The engine reads the processes only while somebody has the list open. Anyone who can open the panel can see the names of the running processes. Command lines, paths and user names are never sent.
+- `CPU %`: 100 % is one core, so a program that uses several cores shows more than 100.
+- `GPU %`: 100 % is one GPU.
+- `–` means that the value is not known.
+- `218 hidden` in the header means that the engine may not read 218 processes, for example those of other users on macOS. They are ranked last, so the heaviest one may be missing from the list.
 
 ### Follow the output of a container
+
+-   You can follow the output of running docker containers, each in a window of its own.
 
 1. Flip the `functions` toggle switch
 2. Press the `docker log` button
 3. Using `+` and `-` buttons select the number of the container
 4. Press `select` button (to cancel flip the `functions` toggle switch)
 
-A window with the output opens. What it can do is described under [Docker log windows](#docker-log-windows).
+The window opens with the first line of output. Drag it by its title and resize it at the right or bottom edge. `_` minimizes it, `X` closes it. It follows new lines while it is scrolled to the end, and keeps the last 500. After a lost connection or a restart of the container, select the container again.
+
+On Linux the user that runs the engine must be in the `docker` group: `sudo usermod -aG docker $USER`. This gives the user the same power as root. Log in again and restart the engine afterwards (under pm2: `pm2 kill`, which stops all apps that pm2 runs, then start them again). If `DOCKER` in the specifications shows `false`, the engine could not reach docker when it started: check the group and that docker is running, then restart the engine.
 
 ### Scrolling
 
--   The teleprinter can be scrolled using mouse wheel or by touch. Additionally, the `ext buttons` toggle switch turns two buttons into `scroll up` and `scroll down`.
+-   Display2 can be scrolled using mouse wheel or by touch. Additionaly under `ext buttons` scrolling with buttons can be enabled.
 
 ### Other controls
 
-While `functions` and `ext buttons` are off, the buttons are `get chart`, `clear D2` and `reset WS`.
-
-- `clear D2` empties the teleprinter.
+- `clear D2` empties Display2 (the teleprinter). This button and the next are there, like `get chart`, while `functions` and `ext buttons` are off.
 - `reset WS` closes the connection to the engine and opens a new one.
 - `net_g test` moves the needles of both network gauges, to check them. Flip it back to see the real traffic.
 
@@ -238,15 +212,15 @@ While `functions` and `ext buttons` are off, the buttons are `get chart`, `clear
 
 From `front_panel/`:
 
-- `npm run dev` serves the page with automatic restarts of the host (run the engine separately with `npm run launch:none` plus `cargo run` in `engine/`, or use `npm run launch`).
+- `npm run dev` serves the page with automatic restarts of the host (run the engine separately with `cargo run` in `engine/`, or use `npm run launch`).
 - `npm run build:dev` rebuilds the bundle on every change; `npm run build` produces the production bundle in `dist/`.
 - `npm run check` runs ESLint, Prettier and the Vitest suite; CI runs the same plus the builds and the dependency audits. [RELEASING.md](RELEASING.md#ci) lists every check with its local command.
-- Development builds accept `?mock_temps=1|none` / `?mock_disks=N` to fake sensors (mocked disks include drive temperatures), and `?ws=ws://host:8999` to connect straight to a remote engine. The front panel host's Content Security Policy blocks such a connection, so `?ws=` only works when another web server serves the page, and the engine must list that server's origin in `WATCH_DOG_ALLOWED_ORIGINS`. None of these exist in production builds.
+- Development builds accept `?ws=ws://host:8999` to connect straight to a remote engine, and `?mock_temps=1|none` / `?mock_disks=N` to fake sensors (mocked disks include drive temperatures). Neither exists in production builds. What `?ws=` needs to work is in `front_panel/code_rules.md`.
 - Coding rules live in `engine/code_rules.md` and `front_panel/code_rules.md`.
 
 ## Website demo
 
-`npm run build:demo` (from `front_panel/`) builds a self-contained demo of the panel into `front_panel/dist_demo/`. The engine is simulated in the visitor's browser: the panel talks to an in-page stand-in that speaks the exact engine protocol, so every gauge, the specifications plaque, recordings and charts, logging, the process list and Docker log portals all work without a server process, WebSocket or host access. Each visitor gets their own simulated machine. It is a server without a battery, so the battery gauge is not part of the demo.
+`npm run build:demo` (from `front_panel/`) builds a self-contained demo of the panel into `front_panel/dist_demo/`. The engine is simulated in the visitor's browser: the panel talks to an in-page stand-in that speaks the exact engine protocol, so every gauge except the battery, the specifications plaque, recordings and charts, logging, the process list and Docker log portals all work without a server process, WebSocket or host access. Each visitor gets their own simulated machine.
 
 ```
 npm ci
