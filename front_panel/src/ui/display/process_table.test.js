@@ -99,6 +99,13 @@ describe("ProcessTable", () => {
         expect(scroller().classList.contains("process-list--incomplete")).toBe(false);
     });
 
+    it("explains_the_gpu_scale_while_it_waits_for_a_list_by_gpu", () => {
+        table.open(PROCESS_ORDER.GPU, { hasGpu: true });
+        expect(root.querySelector(".process-list__waiting").textContent).toContain(
+            "100 % GPU = one GPU"
+        );
+    });
+
     it("explains_the_cpu_scale_and_a_cut_name_in_tooltips", () => {
         table.open(PROCESS_ORDER.CPU);
         table.render(list([PROCESS]));

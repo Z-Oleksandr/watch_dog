@@ -4,7 +4,6 @@ import { formatRunTime } from "../../util/format.js";
 const MAX_ROWS = 40;
 const UNKNOWN = "–";
 const SHOWN_CLASS = "display_2--processes";
-const WAITING_TEXT = "Reading processes… 100 % CPU = one core";
 
 const ONE_DECIMAL = new Intl.NumberFormat("en-US", {
     minimumFractionDigits: 1,
@@ -102,7 +101,6 @@ export class ProcessTable {
         table.append(head, body);
 
         this.#waiting = createElement("p", "process-list__waiting");
-        this.#waiting.textContent = WAITING_TEXT;
 
         this.#scroller = createElement("div", "process-list");
         this.#scroller.style.setProperty("--teleprinter-font-size", fontSize);
@@ -133,6 +131,9 @@ export class ProcessTable {
         this.#root.classList.add(SHOWN_CLASS);
         this.#scroller.hidden = false;
         this.#waiting.hidden = false;
+        this.#waiting.textContent = `Reading processes… ${
+            order === PROCESS_ORDER.GPU ? "100 % GPU = one GPU" : "100 % CPU = one core"
+        }`;
         this.#showGpuColumn(hasGpu);
         this.#showTotal("", 0);
         this.#rows.forEach(({ element }) => {
