@@ -9,6 +9,7 @@ import { RecordingStore } from "./recordings.js";
  * @typedef {object} SimulatedConnection
  * @property {(frame: object) => void} reply
  * @property {import("./containers.js").ContainerStreams} streams
+ * @property {import("./processes.js").ProcessListStream} processes
  */
 
 /**
@@ -47,6 +48,9 @@ export class SimulatedEngine {
                 connection.streams.start(message),
             [REQUEST_TYPE.STOP_CONTAINER_OUTPUT]: (channel, connection) =>
                 connection.streams.stop(channel),
+            [REQUEST_TYPE.START_PROCESS_LIST]: (message, connection) =>
+                connection.processes.start(message),
+            [REQUEST_TYPE.STOP_PROCESS_LIST]: (_message, connection) => connection.processes.stop(),
         });
     }
 

@@ -49,6 +49,9 @@ impl ConnectionSink {
         self.send(Message::Ping(Bytes::new()), "ping").await
     }
 
+    /// The connection may be given up while a sender waits for the lock. It must
+    /// not start a send of its own then, as each would hold the connection for
+    /// another `SEND_TIMEOUT`.
     async fn send(&self, message: Message, kind: &str) -> bool {
         if self.is_closed() {
             return false;
@@ -65,6 +68,9 @@ impl ConnectionSink {
                 return false;
             }
         };
+        if self.is_closed() {
+            return false;
+        }
 
         match timeout(config::SEND_TIMEOUT, write.send(message)).await {
             Ok(Ok(())) => true,
@@ -114,5 +120,48 @@ impl ConnectionSink {
         if let Err(e) = timeout(config::SEND_TIMEOUT, write.close()).await {
             debug!("Timed out closing sink for {}: {}", self.addr, e);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use futures::StreamExt;
+    use tokio::net::TcpListener;
+    use tokio::time::{sleep, Duration, Instant};
+
+    use super::*;
+
+    const MORE_THAN_THE_SOCKET_BUFFERS: usize = 64 * 1024 * 1024;
+
+    /// Returns a sink whose peer never reads, and the peer to keep it open.
+    async fn sink_to_a_silent_peer() -> (ConnectionSink, TcpStream) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("a free port");
+        let addr = listener.local_addr().expect("the listener has an address");
+        let peer = TcpStream::connect(addr)
+            .await
+            .expect("the listener accepts");
+        let (stream, _) = listener.accept().await.expect("the peer connects");
+        let socket = WebSocketStream::from_raw_socket(
+            stream,
+            tokio_tungstenite::tungstenite::protocol::Role::Server,
+            None,
+        )
+        .await;
+        (ConnectionSink::new(addr, socket.split().0), peer)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_waiting_sender_gives_up_when_the_one_before_it_times_out() {
+        let (sink, _peer) = sink_to_a_silent_peer().await;
+        let started = Instant::now();
+        let (first, second) = tokio::join!(
+            sink.send_text("x".repeat(MORE_THAN_THE_SOCKET_BUFFERS)),
+            async {
+                sleep(Duration::from_secs(1)).await;
+                sink.send_text("y".to_string()).await
+            }
+        );
+        assert!(!first && !second);
+        assert!(started.elapsed() < config::SEND_TIMEOUT + Duration::from_secs(1));
     }
 }

@@ -25,8 +25,9 @@ async function requestLogData(ctx, index) {
     return ctx.request(REQUEST_TYPE.GET_LOG_DATA, index, ctx.stores.logData, REQUEST_TIMEOUT_MS);
 }
 
-async function openChart(ctx, title, frame) {
+async function openChart(ctx, signal, title, frame) {
     const { openChartWindow } = await import("../render/chart/log_chart.js");
+    if (signal.aborted) return;
     const topology = ctx.stores.topology.get();
     openChartWindow({
         title,
@@ -38,8 +39,12 @@ async function openChart(ctx, title, frame) {
     });
 }
 
-/** "get chart": list the logs, pick one, fetch it, then show it on demand. */
-export async function spawnChart(ctx) {
+/**
+ * "get chart": list the logs, pick one, fetch it, then show it on demand.
+ * @param {import("./context.js").PanelContext} ctx
+ * @param {AbortSignal} signal  Aborted when the operator leaves the function.
+ */
+export async function spawnChart(ctx, signal) {
     const { display, controls } = ctx;
     display.writeLine("Getting the log list...");
 
@@ -47,10 +52,12 @@ export async function spawnChart(ctx) {
     try {
         logs = await requestLogList(ctx);
     } catch (err) {
+        if (signal.aborted) return;
         log.warn("chart", "log list not received", { err });
         display.writeLine("Error getting log list.");
         return;
     }
+    if (signal.aborted) return;
     if (logs.length === 0) {
         display.writeLine("There are 0 logs currently");
         display.writeLine("Start new log function");
@@ -79,13 +86,15 @@ export async function spawnChart(ctx) {
         try {
             frame = await requestLogData(ctx, index);
         } catch (err) {
+            if (signal.aborted) return;
             log.warn("chart", "log data not received", { index, err });
             display.writeLine("Error getting log data");
             return;
         }
+        if (signal.aborted) return;
         display.writeLine("Log data received.");
         controls.buttons[0].assign(() => {
-            openChart(ctx, name, frame).catch((err) => {
+            openChart(ctx, signal, name, frame).catch((err) => {
                 log.error("chart", "could not open chart", { err });
                 display.writeLine("Chart failed to open");
             });
@@ -116,12 +125,17 @@ export async function spawnChart(ctx) {
     }, "-");
 }
 
-/** "latest log": fetch and show the most recent log without a picker. */
-export async function showLatestChart(ctx) {
+/**
+ * "latest log": fetch and show the most recent log without a picker.
+ * @param {import("./context.js").PanelContext} ctx
+ * @param {AbortSignal} signal  Aborted when the operator leaves the function.
+ */
+export async function showLatestChart(ctx, signal) {
     const { display } = ctx;
     display.writeLine("Getting latest log chart");
     try {
         const logs = await requestLogList(ctx);
+        if (signal.aborted) return;
         if (logs.length === 0) {
             display.writeLine("There are 0 logs currently");
             display.writeLine("Start new log function");
@@ -129,8 +143,9 @@ export async function showLatestChart(ctx) {
         }
         const [index, name] = logs[logs.length - 1];
         const frame = await requestLogData(ctx, index);
-        await openChart(ctx, name, frame);
+        await openChart(ctx, signal, name, frame);
     } catch (err) {
+        if (signal.aborted) return;
         log.warn("chart", "latest chart failed", { err });
         display.writeLine("Error getting latest log");
     }

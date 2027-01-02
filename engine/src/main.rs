@@ -17,6 +17,7 @@ mod helpers;
 mod logfiles;
 mod logging;
 mod net_interfaces;
+mod processes;
 mod sampler;
 mod system_info;
 mod system_stats;
@@ -67,6 +68,8 @@ async fn main() -> ExitCode {
 
     let stats = sampler::spawn(Arc::clone(&topology), handles, &tracker, shutdown.clone());
 
+    let processes = processes::sampler::spawn(&tracker, shutdown.clone());
+
     let addr = config::bind_addr();
     let listener = match TcpListener::bind(&addr).await {
         Ok(listener) => listener,
@@ -83,6 +86,7 @@ async fn main() -> ExitCode {
         info_template,
         docker,
         stats: stats.clone(),
+        processes,
         log_index: logfiles::new_log_index(),
         recorder: Arc::new(Recorder::new()),
         tracker: tracker.clone(),

@@ -5,7 +5,9 @@ import { DATA_TYPE, REQUEST_TYPE, encodeRequest, parseFrame } from "../protocol/
 import { STATE, Transport } from "../transport/socket.js";
 import {
     DEMO_SOCKET_URL,
+    FIRST_PROCESS_LIST_DELAY_MS,
     OPEN_DELAY_MS,
+    PROCESS_LIST_INTERVAL_MS,
     REPLY_DELAY_MS,
     SEEDED_RECORDINGS,
     STREAM_DELAY_MS,
@@ -126,6 +128,18 @@ describe("SimulatedEngineSocket", () => {
         expect(frames).toHaveLength(2);
     });
 
+    it("sends_process_lists_until_stopped", () => {
+        const { socket, frames } = connect();
+        vi.advanceTimersByTime(OPEN_DELAY_MS);
+        const lists = () => frames.filter((f) => f.data_type === DATA_TYPE.PROCESS_LIST).length;
+        socket.send(encodeRequest(REQUEST_TYPE.START_PROCESS_LIST, 1));
+        vi.advanceTimersByTime(REPLY_DELAY_MS + FIRST_PROCESS_LIST_DELAY_MS);
+        expect(lists()).toBe(1);
+        socket.send(encodeRequest(REQUEST_TYPE.STOP_PROCESS_LIST, 0));
+        vi.advanceTimersByTime(REPLY_DELAY_MS + 10 * PROCESS_LIST_INTERVAL_MS);
+        expect(lists()).toBe(1);
+    });
+
     it("refuses_to_send_while_connecting", () => {
         const { socket } = connect();
         expect(() => socket.send(encodeRequest(REQUEST_TYPE.GET_LOG_LIST, 0))).toThrow();
@@ -137,6 +151,7 @@ describe("SimulatedEngineSocket", () => {
         socket.send(
             encodeRequest(REQUEST_TYPE.START_CONTAINER_OUTPUT, encodeStreamRequest(0, 1000))
         );
+        socket.send(encodeRequest(REQUEST_TYPE.START_PROCESS_LIST, 0));
         vi.advanceTimersByTime(REPLY_DELAY_MS);
         socket.close(1000, "bye");
         vi.advanceTimersByTime(0);

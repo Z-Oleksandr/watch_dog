@@ -25,7 +25,7 @@ P.S.: for drive temps see [Drive temperatures](#drive-temperatures).
 ### Steps (from source):
 
 1. Clone the project.
-2. Either download the engine archive for your platform from [Releases](https://github.com/Z-Oleksandr/watch_dog/releases) and unpack it into `engine/app_linux/` (or `app_windows/` / `app_macos/`), for example `tar -xzf engine-linux-x86_64-vX.Y.Z.tar.gz -C engine/app_linux/`, or build it yourself with `cd engine && cargo build --release` and use `npm run launch` later instead of `npm run watch_dog`.
+2. Either download the engine archive for your platform from [Releases](https://github.com/Z-Oleksandr/watch_dog/releases) and unpack it into `engine/app_linux/` (or `app_windows/` / `app_macos/`), for example `tar -xzf engine-linux-x86_64-vX.Y.Z.tar.gz -C engine/app_linux/`, or build it yourself with `cd engine && cargo build --release` and use `npm run launch` later instead of `npm run watch_dog`. On macOS, if the build reports `'libproc.h' file not found`, run `export SDKROOT="$(xcrun --show-sdk-path)"` first.
 3. Move to front_panel dir `cd front_panel/`
 4. Execute `npm ci`
 5. Execute `npm run build`
@@ -177,6 +177,24 @@ That's it - a visual representation of the chosen log will be displayed.
 
 That's it - a visual representation of the latest log will be displayed.
 
+### Show the heaviest processes
+
+-   You can see what is using the CPU and the RAM right now, as a list that refreshes every 3 seconds.
+
+1. Flip the `functions` toggle switch
+2. Press the `processes` button
+3. Press `by CPU` or `by RAM` to choose the order. Pressing the active one returns to the top of the list
+4. Press `stop list` (or flip the `functions` toggle switch) to get the earlier text back
+
+The list holds the 40 heaviest processes and can be scrolled with the mouse wheel, by touch or with the arrow keys. The number in the header counts all processes, and `218 hidden` means that the engine may not read 218 of them. They come last whatever they use, so one of them can be the heaviest. On macOS these are the processes of other users, unless the engine runs as root. On Windows they are protected processes, unless it runs as administrator, and only the order by CPU is affected.
+
+- `CPU %`: 100 % is one core, as in `top` and Activity Monitor, so a program that uses several cores shows more than 100. The CPU gauge is different: there 100 % is the whole machine.
+- `RAM MB`: resident memory on Linux, the working set on Windows, and the memory footprint on macOS, which is the value Activity Monitor shows. One MB is 1,000,000 bytes here, as on the RAM gauge. Activity Monitor and `top` count 1,048,576, so their numbers are about 5 % lower.
+- `–` means that the value is not known. A process that has just started shows its CPU after a few seconds, and Linux kernel threads have no memory of their own.
+- On a phone the running time and the PID are left out.
+
+The engine reads the processes only while somebody has the list open. Anyone who can open the panel can see the names of the running processes. Command lines, paths and user names are never sent.
+
 ### Scrolling
 
 -   Display2 can be scrolled using mouse wheel or by touch. Additionaly under `ext buttons` scrolling with buttons can be enabled.
@@ -193,7 +211,7 @@ From `front_panel/`:
 
 ## Website demo
 
-`npm run build:demo` (from `front_panel/`) builds a self-contained demo of the panel into `front_panel/dist_demo/`. The engine is simulated in the visitor's browser: the panel talks to an in-page stand-in that speaks the exact engine protocol, so every gauge, the specifications plaque, recordings and charts, logging and Docker log portals all work without a server process, WebSocket or host access. Each visitor gets their own simulated machine.
+`npm run build:demo` (from `front_panel/`) builds a self-contained demo of the panel into `front_panel/dist_demo/`. The engine is simulated in the visitor's browser: the panel talks to an in-page stand-in that speaks the exact engine protocol, so every gauge, the specifications plaque, recordings and charts, logging, the process list and Docker log portals all work without a server process, WebSocket or host access. Each visitor gets their own simulated machine.
 
 ```
 npm ci

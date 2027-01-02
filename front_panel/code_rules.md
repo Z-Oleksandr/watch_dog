@@ -319,7 +319,7 @@ The wire format is owned jointly with the engine. It is documented here and in t
 { "type": "start_log", "message": 4 }
 ```
 
-`type` is one of: `start_log`, `get_log_list`, `get_log_data`, `get_containers`, `start_container_output`, `stop_container_output`. `message` is always a number. The engine ignores unknown types and unparseable JSON with a warning, so a typo on the client is a silent no-op. Types are constants in `protocol/`, never string literals at call sites.
+`type` is one of: `start_log`, `get_log_list`, `get_log_data`, `get_containers`, `start_container_output`, `stop_container_output`, `start_process_list` (`0` by CPU, `1` by RAM; a second one changes the order), `stop_process_list`. `message` is always a number. The engine ignores unknown types and unparseable JSON with a warning, so a typo on the client is a silent no-op. Types are constants in `protocol/`, never string literals at call sites.
 
 **Engine → Client**: every frame carries `data_type`:
 
@@ -331,6 +331,7 @@ The wire format is owned jointly with the engine. It is documented here and in t
 | 3           | Log file list                             | On request             |
 | 4           | Log file data (CPU/RAM + net series)      | On request             |
 | 5           | Container list                            | On request             |
+| 6           | Process list, heaviest first              | Every 3 s on request   |
 | ≥ 1000      | Container output stream on a channel      | Streaming              |
 
 Drive temperatures ride on existing frames: `disks_temp_warning` (topology) and
@@ -346,6 +347,14 @@ is `null` after a failed read, otherwise `{ percent, external_power, charging }`
 `network_interval_ms` (stats) is the time over which `network_received` and
 `network_transmitted` were counted. A rate divides by it. Older engines do not send
 it; the panel then assumes one second.
+
+A process list carries `order` (`cpu` or `ram`), the `total` number of processes,
+how many of them are `unreadable` for the engine in this order (ranked last whatever
+they use, so the panel shows the number) and up to 40 `processes` with `pid`, `name`,
+`cpu` (percent of one core), `ram` (MB) and `run_time` (seconds). `null` marks a value
+the engine could not read and is shown as `–`, never as 0. The first list takes about
+1.3 s, or 5.5 s after a failed read. An older engine ignores the request, so the
+panel gives up after 8 s.
 
 ### Rules
 
@@ -363,6 +372,7 @@ const HANDLERS = Object.freeze({
     [DATA_TYPE.LOG_LIST]: handleLogList,
     [DATA_TYPE.LOG_DATA]: handleLogData,
     [DATA_TYPE.CONTAINER_LIST]: handleContainerList,
+    [DATA_TYPE.PROCESS_LIST]: handleProcessList,
 });
 
 function dispatch(frame) {
@@ -621,7 +631,7 @@ Canvas, three.js, and Chart.js render modules import `theme` and never contain a
 
 The dashboard is a control surface, not a brochure. It must be operable, not merely visible.
 
-1. **Live regions**: the teleprinter display is `aria-live="polite"` and `role="log"` so screen readers announce new lines. Gauges expose their value via `role="meter"` with `aria-valuenow` / `aria-valuemin` / `aria-valuemax` / `aria-label`.
+1. **Live regions**: the teleprinter display is `aria-live="polite"` and `role="log"` so screen readers announce new lines. While it shows the process list it is `off`, since a table that refreshes every 3 s must not be read out; a `role="status"` line announces start, order and end instead. Gauges expose their value via `role="meter"` with `aria-valuenow` / `aria-valuemin` / `aria-valuemax` / `aria-label`.
 2. **Keyboard**: every action reachable via the 3D buttons and toggles has a keyboard equivalent. A hidden but focusable button row (or a `<dialog>` command palette) is acceptable; a WebGL canvas alone is not.
 3. **Focus**: `:focus-visible` styles on every interactive element, in brass, high contrast. Never `outline: none` without a replacement.
 4. **Contrast**: text on lacquer meets WCAG AA (4.5:1). `--cream-dim` on `--face` is checked, not assumed.
@@ -874,6 +884,12 @@ What remains, ordered by value:
 - The top gauges and the teleprinter share the height that the other panels of
   the centre column leave (`.vitals-row` and `.display_2` in `deco.css`); the
   specifications take their height from the number of rows.
+- A menu function gets an `AbortSignal` from `features/activity.js` and checks it
+  after every wait. Each switch ends the running function, so a late answer never
+  takes over the buttons or the teleprinter.
+- `ProcessTable` covers the teleprinter's rows instead of writing into them, so the
+  lines underneath carry on. It makes its rows once and changes only cells that
+  differ, which keeps the scroll position; scrolling is the browser's own.
 - `LineBuffer` holds everything the teleprinter shows. `Display` changes it and
   then renders, and never reads text back from its rows.
 - `__DEV__` gates the query-string mocks, the `?ws=` endpoint override and the

@@ -11,6 +11,7 @@ import {
 } from "./config.js";
 import { ContainerStreams } from "./containers.js";
 import { SimulatedEngine } from "./engine.js";
+import { ProcessListStream } from "./processes.js";
 
 /**
  * Parses a request the way the engine does: JSON `{ type, message }` with a
@@ -55,11 +56,16 @@ export function createSimulatedSocketClass(engine) {
         onclose = null;
         #timers = new Set();
         #streams;
+        #processes;
         #statsListener = (frame) => this.#deliver(frame);
 
         constructor(url) {
             this.url = url;
             this.#streams = new ContainerStreams({
+                random: engine.forkRandom(),
+                emit: (frame) => this.#deliver(frame),
+            });
+            this.#processes = new ProcessListStream({
                 random: engine.forkRandom(),
                 emit: (frame) => this.#deliver(frame),
             });
@@ -77,7 +83,11 @@ export function createSimulatedSocketClass(engine) {
                 log.debug("demo", "ignoring malformed request");
                 return;
             }
-            const connection = { reply: (frame) => this.#deliver(frame), streams: this.#streams };
+            const connection = {
+                reply: (frame) => this.#deliver(frame),
+                streams: this.#streams,
+                processes: this.#processes,
+            };
             this.#later(() => engine.handle(request, connection), REPLY_DELAY_MS);
         }
 
@@ -115,6 +125,7 @@ export function createSimulatedSocketClass(engine) {
             this.#timers.forEach((timer) => clearTimeout(timer));
             this.#timers.clear();
             this.#streams.stopAll();
+            this.#processes.stop();
             engine.unsubscribe(this.#statsListener);
         }
     };

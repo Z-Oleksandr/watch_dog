@@ -109,7 +109,7 @@ describe("startContainerStdout", () => {
 
     /** Lists the containers and selects one, as the operator does with + and select. */
     async function select(name) {
-        await startContainerStdout(ctx, vi.fn());
+        await startContainerStdout(ctx, new AbortController().signal, vi.fn());
         const [next, , choose] = buttons.map((button) => button.assign.mock.calls.at(-1)[0]);
         for (let i = 0; i < engine.containers.indexOf(name); i++) {
             next();

@@ -8,6 +8,7 @@ import { resolveSocketUrl } from "./transport/endpoint.js";
 import { STATE, Transport } from "./transport/socket.js";
 import { BootSequence } from "./ui/boot/boot_sequence.js";
 import { Display } from "./ui/display/display.js";
+import { ProcessTable } from "./ui/display/process_table.js";
 import { attachDisplayScroll } from "./ui/display/scroll.js";
 import { InfoDisplay } from "./ui/panel/info_display.js";
 import { Panel } from "./ui/panel/panel.js";
@@ -68,7 +69,8 @@ async function main() {
     const info = new InfoDisplay(requireElement(".display"));
     const displayRoot = requireElement(".display_2");
     const display = new Display(displayRoot, { isMobile: isMobile(), reducedMotion });
-    attachDisplayScroll(displayRoot, display);
+    const processTable = new ProcessTable(displayRoot, display.fontSize);
+    attachDisplayScroll(displayRoot, display, { isActive: () => !processTable.isShown });
 
     const panel = new Panel({
         cpu: requireElement("#cpu-cluster"),
@@ -116,6 +118,7 @@ async function main() {
             [DATA_TYPE.LOG_LIST]: (f) => stores.logList.set(f),
             [DATA_TYPE.LOG_DATA]: (f) => stores.logData.set(f),
             [DATA_TYPE.CONTAINER_LIST]: (f) => stores.containerList.set(f),
+            [DATA_TYPE.PROCESS_LIST]: (f) => stores.processList.set(f),
         },
         isStreamChannel: (channel) => streams.has(channel),
         onStreamLine: (channel, line) =>
@@ -206,6 +209,7 @@ async function main() {
         streams,
         portals,
         display,
+        processTable,
         panel,
         controls,
         request: createRequest(transport),

@@ -195,6 +195,32 @@ describe("validateFrame", () => {
         });
     });
 
+    it("validates_process_lists", () => {
+        const process = { pid: 7, name: "worker", cpu: 12.5, ram: 300, run_time: 60 };
+        const frame = {
+            data_type: DATA_TYPE.PROCESS_LIST,
+            order: "cpu",
+            total: 1,
+            unreadable: 0,
+            processes: [process],
+        };
+        const withProcess = (change) => ({ ...frame, processes: [{ ...process, ...change }] });
+        expect(validateFrame(frame).ok).toBe(true);
+        expect(validateFrame(withProcess({ cpu: null, ram: null, run_time: null })).ok).toBe(true);
+        expect(validateFrame({ ...frame, order: "pid" })).toMatchObject({ reason: "order" });
+        expect(validateFrame({ ...frame, total: -1 })).toMatchObject({ reason: "total" });
+        expect(validateFrame({ ...frame, unreadable: null })).toMatchObject({
+            reason: "unreadable",
+        });
+        expect(validateFrame({ ...frame, processes: {} })).toMatchObject({ reason: "processes" });
+        for (const change of [{ name: 5 }, { pid: 1.5 }, { cpu: "1" }, { ram: -1 }]) {
+            expect(validateFrame(withProcess(change))).toMatchObject({ reason: "processes" });
+        }
+        expect(validateFrame(withProcess({ run_time: undefined }))).toMatchObject({
+            reason: "processes",
+        });
+    });
+
     it("passes_unknown_data_types_through", () => {
         expect(validateFrame({ data_type: 22, log_line: "x" }).ok).toBe(true);
     });
