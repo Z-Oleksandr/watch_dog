@@ -36,21 +36,28 @@ describe("attachScrollHint", () => {
     });
 
     it("follows_sections_that_open_and_close", () => {
-        let report;
+        const reportsOf = new Map();
         vi.stubGlobal(
             "ResizeObserver",
             class {
                 constructor(callback) {
-                    report = callback;
+                    this.callback = callback;
                 }
-                observe() {}
+                observe(element) {
+                    reportsOf.set(element, this.callback);
+                }
             }
         );
         const content = { px: 500 };
         const column = createColumn(content);
-        content.px = 900;
-        report();
-        expect(isMarked(column)).toBe(true);
+        const marked = [column, column.firstElementChild].map((resized) => {
+            content.px = 500;
+            column.dispatchEvent(new Event("scroll"));
+            content.px = 900;
+            reportsOf.get(resized)();
+            return isMarked(column);
+        });
+        expect(marked).toEqual([true, true]);
     });
 
     it("is_hidden_from_screen_readers", () => {
