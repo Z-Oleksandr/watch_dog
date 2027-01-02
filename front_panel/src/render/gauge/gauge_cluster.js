@@ -175,7 +175,7 @@ export class GaugeCluster {
         if (this.aggregate === "sum-ratio") {
             const used = values.reduce((a, b) => a + b, 0);
             const capacity = this.memberOpts.reduce((a, m) => a + m.max, 0) || 1;
-            return (used / capacity) * 100;
+            return Math.min(100, (used / capacity) * 100);
         }
         return values.reduce((a, b) => a + b, 0) / values.length;
     }

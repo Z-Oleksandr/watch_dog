@@ -50,6 +50,8 @@ export class DecoGauge {
     #ctx;
     #staticLayer;
     #displayValue;
+    /** Goes with the displayed value, but never leaves the dial. */
+    #needleValue;
     #anim = null;
     #resizeTimer = null;
     #reducedMotion;
@@ -77,6 +79,7 @@ export class DecoGauge {
         this.#ctx = this.#canvas.getContext("2d");
         this.#staticLayer = document.createElement("canvas");
         this.#displayValue = this.opts.min;
+        this.#needleValue = this.opts.min;
 
         registry.set(container, this);
         if (resizeObserver) {
@@ -93,17 +96,23 @@ export class DecoGauge {
         return this.#displayValue;
     }
 
+    /**
+     * Moves the needle to `value`, at most to the end of the dial; the readout
+     * shows the value itself.
+     * @param {number} value
+     */
     set(value) {
-        const target = this.#clamp(value);
-        this.#container.setAttribute("aria-valuenow", String(Math.round(target)));
+        this.#announce(value);
         if (this.#reducedMotion) {
-            this.#displayValue = target;
+            this.#displayValue = value;
+            this.#needleValue = this.#clamp(value);
             this.#render();
             return;
         }
         this.#anim = {
             from: this.#displayValue,
-            to: target,
+            to: value,
+            needleFrom: this.#needleValue,
             start: performance.now(),
             duration: ANIM_MS,
         };
@@ -116,10 +125,16 @@ export class DecoGauge {
         }
         this.#anim = {
             from: this.opts.min,
+            needleFrom: this.opts.min,
             to: this.opts.max,
             start: performance.now(),
             duration: SWEEP_UP_MS,
-            then: { from: this.opts.max, to: this.opts.min, duration: SWEEP_DOWN_MS },
+            then: {
+                from: this.opts.max,
+                to: this.opts.min,
+                needleFrom: this.opts.max,
+                duration: SWEEP_DOWN_MS,
+            },
         };
         animate(this);
     }
@@ -174,6 +189,7 @@ export class DecoGauge {
         if (format) this.opts.format = format;
         this.#container.setAttribute("aria-valuemax", String(max));
         this.#displayValue = this.#clamp(this.#displayValue);
+        this.#needleValue = this.#clamp(this.#needleValue);
         this.#buildStatic();
         this.#render();
     }
@@ -224,7 +240,9 @@ export class DecoGauge {
         }
         const p = Math.min(1, Math.max(0, (now - anim.start) / anim.duration));
         const eased = 1 - Math.pow(1 - p, 3);
+        const needleTo = this.#clamp(anim.to);
         this.#displayValue = anim.from + (anim.to - anim.from) * eased;
+        this.#needleValue = anim.needleFrom + (needleTo - anim.needleFrom) * eased;
         this.#render();
         if (p >= 1) {
             if (anim.then) {
@@ -238,6 +256,25 @@ export class DecoGauge {
 
     #clamp(value) {
         return Math.min(this.opts.max, Math.max(this.opts.min, value));
+    }
+
+    /**
+     * Tells assistive technology the reading. Its number has to stay on the
+     * dial, so a value beyond the dial is added as text.
+     */
+    #announce(value) {
+        const onDial = this.#clamp(value);
+        this.#container.setAttribute("aria-valuenow", String(Math.round(onDial)));
+        if (onDial === value) {
+            this.#container.removeAttribute("aria-valuetext");
+        } else {
+            this.#container.setAttribute("aria-valuetext", this.#wording(value));
+        }
+    }
+
+    #wording(value) {
+        const unit = this.opts.unit ? ` ${this.opts.unit}` : "";
+        return `${this.opts.format(value)}${unit}`;
     }
 
     #buildStatic() {
@@ -260,17 +297,15 @@ export class DecoGauge {
         if (this.#auxReading) {
             drawAuxReading(ctx, cx, cy, s, this.#auxReading);
         }
-        drawNeedle(ctx, cx, cy, s, angleFor(this.opts, this.#displayValue));
+        drawNeedle(ctx, cx, cy, s, angleFor(this.opts, this.#needleValue));
 
         if (this.opts.digital) {
-            const shown = this.opts.format(this.#displayValue);
             const isAlert = this.#forcedAlert || this.isAlertAt(this.#displayValue);
             ctx.fillStyle = isAlert ? theme.ruby : theme.cream;
             ctx.textAlign = "center";
             ctx.textBaseline = "middle";
             ctx.font = `500 ${Math.max(10, s * 0.075)}px ${theme.fontBody}`;
-            const unit = this.opts.unit ? ` ${this.opts.unit}` : "";
-            ctx.fillText(`${shown}${unit}`, cx, cy + s * 0.255);
+            ctx.fillText(this.#wording(this.#displayValue), cx, cy + s * 0.255);
         }
     }
 }

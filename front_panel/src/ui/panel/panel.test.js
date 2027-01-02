@@ -28,6 +28,17 @@ function fakeCanvasContext() {
     return new Proxy({}, { get: () => () => ({ addColorStop() {}, width: 0 }), set: () => true });
 }
 
+const STATS = Object.freeze({
+    data_type: 1,
+    cpu_usage: [1, 2, 3, 4, 5, 6, 7, 8],
+    ram_used: 4000,
+    disks_used_space: [100_000, 200_000],
+    network_received: 12,
+    network_transmitted: 8,
+    uptime: 4242,
+    temperatures: [50, 41],
+});
+
 describe("Panel", () => {
     let panel;
 
@@ -52,6 +63,14 @@ describe("Panel", () => {
     it("stacks_only_the_disk_gauges", () => {
         panel.applyTopology(TOPOLOGY);
         expect(stackedClusters()).toEqual(["storage-cluster"]);
+    });
+
+    it("never_shows_more_than_a_full_storage_total", () => {
+        panel.applyTopology({ ...TOPOLOGY, num_disks: 2, disks_space: [20, 1] });
+        panel.applyStats({ ...STATS, disks_used_space: [20_900, 1900] });
+        const total = document.querySelector("#storage-cluster .cluster-summary");
+        expect(total.getAttribute("aria-valuenow")).toBe("100");
+        expect(total.hasAttribute("aria-valuetext")).toBe(false);
     });
 
     it("shows_no_members_for_a_single_disk", () => {
