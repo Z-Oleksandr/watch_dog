@@ -18,12 +18,11 @@ struct LogListPayload {
 }
 
 /// Scans `root` and its subdirectories for recorded container sessions
-/// (`cnr_<stamp>.json`) and numbers their stamps from 0. Symlinked entries
-/// below `root` are skipped. Runs on the blocking pool because `WalkDir` and
-/// the metadata calls are synchronous.
+/// (`cnr_<stamp>.json`) and numbers their stamps from 0, oldest first. Symlinked
+/// entries below `root` are skipped. Runs on the blocking pool because `WalkDir`
+/// and the metadata calls are synchronous.
 fn scan_log_dir(root: &Path) -> HashMap<u32, String> {
-    let mut log_list = HashMap::new();
-    let mut index = 0;
+    let mut stamps = Vec::new();
 
     for entry in WalkDir::new(root) {
         let entry = match entry {
@@ -53,12 +52,19 @@ fn scan_log_dir(root: &Path) -> HashMap<u32, String> {
             .and_then(|name| name.strip_suffix(".json"));
 
         if let Some(trimmed) = trimmed {
-            log_list.insert(index, trimmed.to_string());
-            index += 1;
+            stamps.push(trimmed.to_string());
         }
     }
 
-    log_list
+    number_by_time(stamps)
+}
+
+/// Numbers the stamps from 0, oldest first, since the panel takes the last one
+/// for the latest recording. The recorder writes them in UTC and with a fixed
+/// width, so their alphabetical order is the order in time.
+fn number_by_time(mut stamps: Vec<String>) -> HashMap<u32, String> {
+    stamps.sort_unstable();
+    (0..).zip(stamps).collect()
 }
 
 pub async fn send_log_list(sink: Arc<ConnectionSink>, log_index: LogIndex) {
@@ -158,6 +164,55 @@ mod tests {
         let names = sorted_names(scan_log_dir(&dir.root));
 
         assert_eq!(names, ["2026-12-18_a", "2026-12-18_b"]);
+    }
+
+    fn in_order(log_list: HashMap<u32, String>) -> Vec<String> {
+        let mut entries: Vec<(u32, String)> = log_list.into_iter().collect();
+        entries.sort();
+        entries.into_iter().map(|(_, stamp)| stamp).collect()
+    }
+
+    #[test]
+    fn stamps_are_numbered_from_the_oldest_to_the_newest() {
+        let stamps = [
+            "log_2026-10-25_01-30-00",
+            "log_2027-01-02_09-00-00",
+            "log_2024-12-29_23-59-59",
+            "log_2026-10-25_00-30-00",
+            "log_2026-09-30_12-00-00",
+        ]
+        .map(String::from)
+        .to_vec();
+
+        assert_eq!(
+            in_order(number_by_time(stamps)),
+            [
+                "log_2024-12-29_23-59-59",
+                "log_2026-09-30_12-00-00",
+                "log_2026-10-25_00-30-00",
+                "log_2026-10-25_01-30-00",
+                "log_2027-01-02_09-00-00",
+            ]
+        );
+    }
+
+    /// A walk lists a directory as one block, so without sorting the recording in
+    /// the middle cannot end up between the two others on any file system.
+    #[test]
+    fn log_scan_orders_recordings_by_time_across_directories() {
+        let dir = FakeLogDir::new();
+        dir.file("nested/cnr_log_2026-12-18_10-00-00.json");
+        dir.file("cnr_log_2026-12-19_10-00-00.json");
+        dir.file("nested/cnr_log_2026-12-20_10-00-00.json");
+
+        assert_eq!(
+            in_order(scan_log_dir(&dir.root)),
+            [
+                "log_2026-12-18_10-00-00",
+                "log_2026-12-19_10-00-00",
+                "log_2026-12-20_10-00-00",
+            ]
+        );
     }
 
     #[test]
