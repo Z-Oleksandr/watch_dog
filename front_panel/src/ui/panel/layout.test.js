@@ -45,7 +45,7 @@ describe("gpuLabels", () => {
                 "AMD Instinct MI210",
                 "Apple M1 Max"
             )
-        ).toEqual(["RTX 4090", "RX 7600", "Instinct MI210", "M1 Max"]);
+        ).toEqual(["RTX 4090", "RX 7600", "MI210", "M1 Max"]);
     });
 
     it("numbers_equal_and_unknown_models_by_position", () => {
@@ -57,8 +57,8 @@ describe("gpuLabels", () => {
         ]);
     });
 
-    it("keeps_every_label_within_14_characters", () => {
-        expect(labels("NVIDIA RTX PRO 6000 Blackwell Server Edition")).toEqual(["RTX PRO 6000 …"]);
+    it("keeps_every_label_within_11_characters", () => {
+        expect(labels("NVIDIA RTX PRO 6000 Blackwell Server Edition")).toEqual(["RTX PRO 60…"]);
     });
 });
 

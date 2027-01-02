@@ -12,11 +12,14 @@ const MAX_LABEL_CHARS = 14;
 
 const round = (v) => Math.round(v);
 
-/** What GPU names start with and a dial has no room for. */
-const GPU_MAKER = /^(?:AMD|Apple|Intel|NVIDIA)\s+(?:(?:GeForce|Radeon)\s+)?/i;
+/** Model names are wide: digits and capitals, which reach the rim of the dial earlier. */
+const MAX_GPU_LABEL_CHARS = 11;
 
-function shorten(label) {
-    return label.length > MAX_LABEL_CHARS ? `${label.slice(0, MAX_LABEL_CHARS - 1)}…` : label;
+/** What GPU names start with and a dial has no room for. */
+const GPU_MAKER = /^(?:AMD|Apple|Intel|NVIDIA)\s+(?:(?:GeForce|Instinct|Radeon)\s+)?/i;
+
+function shorten(label, maxChars = MAX_LABEL_CHARS) {
+    return label.length > maxChars ? `${label.slice(0, maxChars - 1)}…` : label;
 }
 
 /** Splits `total` CPU threads into `clusters` near-equal groups. */
@@ -118,7 +121,7 @@ export function gpuLabels(gpus) {
     const models = gpus.map(({ name }) => (name ?? "").trim().replace(GPU_MAKER, ""));
     return models.map((model, i) => {
         const isUnique = models.filter((other) => other === model).length === 1;
-        return model !== "" && isUnique ? shorten(model) : `GPU ${i}`;
+        return model !== "" && isUnique ? shorten(model, MAX_GPU_LABEL_CHARS) : `GPU ${i}`;
     });
 }
 

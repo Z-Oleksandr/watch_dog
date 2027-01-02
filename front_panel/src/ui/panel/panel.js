@@ -21,6 +21,10 @@ const MAX_CPU_CLUSTERS_MOBILE = 2;
 const HAS_BATTERY_KEY = "wd_has_battery";
 /** Remembered so that a reload does not add the GPU section a moment after the others. */
 const HAS_GPU_KEY = "wd_has_gpu";
+/** Remembered so that a reload does not move what stands below the temperature. */
+const HAS_TEMP_KEY = "wd_has_temp";
+/** Stands for the sensors of the last visit until the engine reports them. */
+const REMEMBERED_SENSOR = Object.freeze({ display: "", critical: null });
 /** Stands for the GPUs of the last visit until the engine reports them. */
 const REMEMBERED_GPU = Object.freeze({ name: null });
 
@@ -110,6 +114,7 @@ export class Panel {
         });
 
         const sensors = data.temp_sensors || [];
+        writeFlag(HAS_TEMP_KEY, sensors.length > 0);
         if (sensors.length === 0) {
             this.#tempPlacard = buildUnavailableSection(
                 this.#roots.temp,
@@ -286,11 +291,18 @@ export class Panel {
             summary: { label: "CPU", unit: "%", max: 100, format: round },
             members: [{}],
         });
-        this.#tempPlacard = buildUnavailableSection(
-            this.#roots.temp,
-            "Temperature",
-            "awaiting connection"
-        );
+        if (readFlag(HAS_TEMP_KEY)) {
+            this.#tempCluster = new GaugeCluster(
+                this.#roots.temp,
+                tempClusterOptions([REMEMBERED_SENSOR])
+            );
+        } else {
+            this.#tempPlacard = buildUnavailableSection(
+                this.#roots.temp,
+                "Temperature",
+                "awaiting connection"
+            );
+        }
         this.#gpuCluster = this.#buildGpuCluster(readFlag(HAS_GPU_KEY) ? [REMEMBERED_GPU] : []);
         this.#ramGauge = new DecoGauge(this.#roots.ram, {
             label: "RAM",

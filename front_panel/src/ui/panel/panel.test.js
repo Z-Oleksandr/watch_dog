@@ -122,6 +122,17 @@ describe("Panel", () => {
         expect([shown, announced("battery-gauge")]).toEqual(["64", null]);
     });
 
+    it("keeps_the_place_of_the_temperature_on_the_next_visit_only_with_sensors", () => {
+        const hasDial = () => document.querySelector("#temp-cluster .cluster-summary") !== null;
+        const shown = [[], [{ label: "nvme", critical: null }]].map((temp_sensors) => {
+            panel.applyTopology({ ...TOPOLOGY, temp_sensors });
+            panel.destroy();
+            panel = new Panel(roots);
+            return hasDial();
+        });
+        expect(shown).toEqual([false, true]);
+    });
+
     describe("GPU section", () => {
         const ONE_GPU = Object.freeze({ ...TOPOLOGY, gpus: [{ name: "Apple M1 Max" }] });
         const THREE_GPUS = Object.freeze({
