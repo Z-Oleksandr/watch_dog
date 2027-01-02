@@ -211,7 +211,7 @@ Every outbound message carries a numeric `data_type`:
 | `0` | `SystemData` — CPUs, disks, RAM, temperature sensors, optional `disks_temp_warning`, `has_battery`, `gpus` (`{ name }` each, the name `null` when unknown) and `has_process_gpu` | First message of every connection |
 | `1` | `SystemStats` — live readings, optional `disks_temperatures` (refreshed every `DISK_TEMP_INTERVAL`), `battery` (every `BATTERY_INTERVAL`) and `gpu_usage` | Every `STATS_INTERVAL` after `CLIENT_STREAM_DELAY` |
 | `2` | `SystemInfo` — host description, uptime, Docker version | Second message of every connection |
-| `3` | Log list | Reply to `get_log_list` |
+| `3` | Log list, numbered from 0, oldest first | Reply to `get_log_list` |
 | `4` | Log data | Reply to `get_log_data` |
 | `5` | Container list | Reply to `get_containers` |
 | `6` | Process list — `order` (`cpu`, `ram` or `gpu`), `total` number of processes, how many of them are `unreadable` in this order, which are ranked last whatever they use, and up to `PROCESS_LIST_ROWS` `processes`, heaviest first, each with `pid`, `name`, `cpu`, `ram`, `run_time` and, with `has_process_gpu`, `gpu` | Every `PROCESS_INTERVAL` between `start_process_list` and `stop_process_list`, and at once when the order changes |
