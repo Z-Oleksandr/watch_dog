@@ -30,12 +30,16 @@ export const REQUEST_TYPE = Object.freeze({
 });
 
 /** What a process list is sorted by, heaviest first. */
-export const PROCESS_ORDER = Object.freeze({ CPU: "cpu", RAM: "ram" });
+export const PROCESS_ORDER = Object.freeze({ CPU: "cpu", RAM: "ram", GPU: "gpu" });
 
-/** The `message` of a START_PROCESS_LIST request for each order. */
+/**
+ * The `message` of a START_PROCESS_LIST request for each order. Only an engine
+ * that announces `has_process_gpu` knows the one by GPU.
+ */
 export const PROCESS_ORDER_MESSAGE = Object.freeze({
     [PROCESS_ORDER.CPU]: 0,
     [PROCESS_ORDER.RAM]: 1,
+    [PROCESS_ORDER.GPU]: 2,
 });
 
 /** Fields of a system info frame in wire order, which is also the display order. */
@@ -146,6 +150,9 @@ function validateTopology(f) {
     if (f.gpus !== undefined && !(Array.isArray(f.gpus) && f.gpus.every(isGpu))) {
         return invalid("gpus");
     }
+    if (f.has_process_gpu !== undefined && !isBoolean(f.has_process_gpu)) {
+        return invalid("has_process_gpu");
+    }
     return valid(f);
 }
 
@@ -210,6 +217,7 @@ function isProcess(v) {
         isString(v.name) &&
         isNullableAmount(v.cpu) &&
         isNullableAmount(v.ram) &&
+        (v.gpu === undefined || isNullableAmount(v.gpu)) &&
         isNullableAmount(v.run_time)
     );
 }

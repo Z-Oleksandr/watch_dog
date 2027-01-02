@@ -75,7 +75,7 @@ describe("ProcessListStream", () => {
     });
 
     it("ignores_an_unknown_order", () => {
-        expect(stream.start(2)).toBe(false);
+        expect(stream.start(3)).toBe(false);
         expect(vi.getTimerCount()).toBe(0);
     });
 

@@ -2,8 +2,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createFakePanel } from "../../test/fake_panel.js";
+import { PRESS_DELAY_MS } from "../render/controls/button.js";
 import { STATE } from "../transport/socket.js";
-import { FIRST_LIST_TIMEOUT_MS, NEXT_LIST_TIMEOUT_MS } from "./process_list.js";
+import {
+    FIRST_LIST_TIMEOUT_MS,
+    IGNORED_AFTER_CHANGE_MS,
+    NEXT_LIST_TIMEOUT_MS,
+} from "./process_list.js";
 
 const DEFAULT_MENU = ["get chart", "clear D2", "reset WS"];
 const FUNCTIONS_MENU = ["logging", "docker log", "processes"];
@@ -11,6 +16,7 @@ const LIST_MENU = ["by CPU", "by RAM", "stop list"];
 const EXT_MENU = ["latest log", "scroll up", "scroll down"];
 const START_BY_CPU = ["start_process_list", 0];
 const START_BY_RAM = ["start_process_list", 1];
+const START_BY_GPU = ["start_process_list", 2];
 const STOP = ["stop_process_list", 0];
 const LONGER_THAN_A_PRESS_MS = 500;
 const DURING_A_PRESS_MS = 100;
@@ -203,6 +209,59 @@ describe("process list", () => {
         expect(status.textContent).toBe("Process list, sorted by RAM");
         await press("stop list");
         expect(status.textContent).toBe("Process list closed");
+    });
+
+    describe("with the GPU use of processes", () => {
+        const sortLabels = () => panel.labels().slice(0, 2);
+        const gpuHeader = () => panel.root.querySelector("thead .process-list__gpu");
+
+        beforeEach(async () => {
+            await press("stop list");
+            sent().length = 0;
+            panel.ctx.stores.topology.set({ has_process_gpu: true });
+            await press("processes");
+            await settle(IGNORED_AFTER_CHANGE_MS);
+        });
+
+        it("offers_the_two_orders_not_in_use_as_their_columns_stand", async () => {
+            expect(panel.labels()).toEqual(["sort by GPU", "sort by RAM", "stop list"]);
+            await press("sort by GPU");
+            expect(sortLabels()).toEqual(["sort by CPU", "sort by RAM"]);
+            await press("sort by RAM");
+            expect(sortLabels()).toEqual(["sort by CPU", "sort by GPU"]);
+            expect(sent()).toEqual([START_BY_CPU, START_BY_GPU, START_BY_RAM]);
+        });
+
+        it("shows_the_column_before_and_after_the_first_list", async () => {
+            expect(gpuHeader().hidden).toBe(false);
+            await press("sort by GPU");
+            arrive("gpu", "by-gpu");
+            expect([gpuHeader().hidden, firstName()]).toEqual([false, "by-gpu"]);
+        });
+
+        it("ignores_the_second_press_of_a_double_click", async () => {
+            panel.press("sort by GPU");
+            await settle(PRESS_DELAY_MS + DURING_A_PRESS_MS);
+            await press("sort by CPU");
+            expect(sent()).toEqual([START_BY_CPU, START_BY_GPU]);
+            await press("sort by CPU");
+            expect(sent()).toEqual([START_BY_CPU, START_BY_GPU, START_BY_CPU]);
+        });
+
+        it("accepts_the_other_button_right_after_a_change_of_order", async () => {
+            panel.press("sort by GPU");
+            await settle(PRESS_DELAY_MS + DURING_A_PRESS_MS);
+            await press("sort by RAM");
+            expect(sent()).toEqual([START_BY_CPU, START_BY_GPU, START_BY_RAM]);
+        });
+
+        it("stops_right_after_a_change_of_order", async () => {
+            panel.press("sort by GPU");
+            await settle(PRESS_DELAY_MS + DURING_A_PRESS_MS);
+            await press("stop list");
+            expect(sent()).toEqual([START_BY_CPU, START_BY_GPU, STOP]);
+            expect(panel.labels()).toEqual(FUNCTIONS_MENU);
+        });
     });
 
     it("announces_why_it_ended_by_itself", async () => {

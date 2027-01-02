@@ -22,8 +22,9 @@ describe("ProcessTable", () => {
     const scroller = () => root.querySelector(".process-list");
     const rows = () => [...root.querySelectorAll("tbody tr")];
     const shownRows = () => rows().filter((row) => !row.hidden);
-    const cells = (row) => [...row.children].map((cell) => cell.textContent);
-    const headers = () => [...root.querySelectorAll("thead th")];
+    const cells = (row) =>
+        [...row.children].filter((cell) => !cell.hidden).map((cell) => cell.textContent);
+    const headers = () => [...root.querySelectorAll("thead th")].filter((header) => !header.hidden);
     const sorted = () => headers().filter((header) => header.hasAttribute("aria-sort"));
 
     beforeEach(() => {
@@ -67,6 +68,23 @@ describe("ProcessTable", () => {
         table.render(list([PROCESS]));
         expect(shownRows().map(cells)).toEqual([["worker", "1.5", "1,234", "1m", "7"]]);
         expect(headers()[0].textContent).toBe("Processes (1,122)");
+    });
+
+    it("has_a_gpu_column_after_the_cpu_only_when_asked_to", () => {
+        const withGpu = [
+            { ...PROCESS, gpu: 61.34 },
+            { ...PROCESS, gpu: 0 },
+            { ...PROCESS, gpu: null },
+            PROCESS,
+        ];
+        table.open(PROCESS_ORDER.GPU, { hasGpu: true });
+        table.render(list(withGpu, { order: PROCESS_ORDER.GPU }));
+        expect(shownRows().map((row) => cells(row)[2])).toEqual(["61.3", "0.0", "–", "–"]);
+        expect(sorted().map((header) => header.textContent)).toEqual(["GPU %"]);
+        table.open(PROCESS_ORDER.CPU);
+        table.render(list(withGpu));
+        expect(headers().map((header) => header.textContent)).not.toContain("GPU %");
+        expect(cells(shownRows()[0])).toHaveLength(5);
     });
 
     it("says_how_many_processes_cannot_be_ranked", () => {
