@@ -317,6 +317,7 @@ mod tests {
         let handles = HardwareHandles {
             system: System::new(),
             networks: Networks::new(),
+            networks_read_at: tokio::time::Instant::now(),
             disks: Disks::new(),
             components,
         };
@@ -345,6 +346,22 @@ mod tests {
         }
         sampler.stop().await;
         frames
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_network_interval_includes_the_time_without_a_client() {
+        async fn next_interval(sampler: &mut TestSampler) -> u64 {
+            let frame = sampler.next_frame().await;
+            frame["network_interval_ms"].as_u64().expect("a number")
+        }
+
+        let mut sampler = start_sampler(false, || Ok(HALF_FULL));
+        next_interval(&mut sampler).await;
+        assert_eq!(next_interval(&mut sampler).await, 1000);
+        let mut sampler = sampler.reconnect().await;
+        assert!(next_interval(&mut sampler).await >= 2000);
+        assert_eq!(next_interval(&mut sampler).await, 1000);
+        sampler.stop().await;
     }
 
     #[tokio::test(start_paused = true)]

@@ -2,6 +2,7 @@ use std::collections::HashSet;
 
 use serde::Serialize;
 use sysinfo::System;
+use tokio::time::Instant;
 
 use crate::battery::BatteryStatus;
 use crate::helpers::is_initialized_disk;
@@ -23,9 +24,12 @@ pub struct SystemStats {
     ram_total: u64,
     pub ram_used: u64,
     disks_used_space: Vec<u64>,
-    /// KB since the previous tick, over `Topology::counted_interfaces`.
+    /// KB since the previous reading, over `Topology::counted_interfaces`.
     pub network_received: u64,
     pub network_transmitted: u64,
+    /// Milliseconds those KB were counted over, at least 1. Ticks come late on
+    /// a busy machine, so the KB alone are no rate.
+    network_interval_ms: u64,
     uptime: u64,
     temperatures: Vec<f32>,
     /// Drive temperature per disk in °C, positional with `disks_space`;
@@ -87,6 +91,7 @@ pub fn collect(
     }
 
     handles.networks.refresh();
+    let network_interval_ms = restart_interval(&mut handles.networks_read_at);
     let (network_received, network_transmitted) = total_traffic(
         handles
             .networks
@@ -105,11 +110,20 @@ pub fn collect(
         disks_used_space,
         network_received,
         network_transmitted,
+        network_interval_ms,
         uptime,
         temperatures,
         disks_temperatures,
         battery,
     }
+}
+
+/// Milliseconds since `started`, at least 1, and sets `started` to now.
+fn restart_interval(started: &mut Instant) -> u64 {
+    let now = Instant::now();
+    let elapsed = now.duration_since(*started);
+    *started = now;
+    (elapsed.as_millis() as u64).max(1)
 }
 
 /// Adds up the traffic of the `counted` interfaces.
@@ -130,6 +144,7 @@ fn total_traffic<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     #[test]
     fn only_counted_interfaces_add_to_the_traffic() {
@@ -142,6 +157,20 @@ mod tests {
         assert_eq!(total_traffic(interfaces.into_iter(), &counted), (6, 5));
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn an_interval_reaches_from_one_reading_to_the_next() {
+        let mut started = Instant::now();
+        tokio::time::advance(Duration::from_millis(1096)).await;
+        assert_eq!(restart_interval(&mut started), 1096);
+        tokio::time::advance(Duration::from_millis(904)).await;
+        assert_eq!(restart_interval(&mut started), 904);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_interval_is_never_zero() {
+        assert_eq!(restart_interval(&mut Instant::now()), 1);
+    }
+
     fn json_with(battery: Option<Option<BatteryStatus>>) -> String {
         let stats = SystemStats {
             data_type: 1,
@@ -151,6 +180,7 @@ mod tests {
             disks_used_space: Vec::new(),
             network_received: 0,
             network_transmitted: 0,
+            network_interval_ms: 1000,
             uptime: 0,
             temperatures: Vec::new(),
             disks_temperatures: Vec::new(),

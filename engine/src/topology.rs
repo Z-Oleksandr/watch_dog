@@ -7,6 +7,7 @@ use serde::Serialize;
 use sysinfo::{
     Components, CpuRefreshKind, Disks, MemoryRefreshKind, Networks, RefreshKind, System,
 };
+use tokio::time::Instant;
 
 use crate::disk_temps::{self, DiskTempRegistry, MonitoredDisk};
 use crate::helpers::{clean_disk_name, is_monitored_disk};
@@ -63,6 +64,8 @@ pub struct Topology {
 pub struct HardwareHandles {
     pub system: System,
     pub networks: Networks,
+    /// When the counters of `networks` were last read.
+    pub networks_read_at: Instant,
     pub disks: Disks,
     pub components: Components,
 }
@@ -93,6 +96,7 @@ pub fn probe(has_battery: bool) -> Result<(Topology, HardwareHandles), TopologyE
 
     let disks = Disks::new_with_refreshed_list();
     let networks = Networks::new_with_refreshed_list();
+    let networks_read_at = Instant::now();
     let components = Components::new_with_refreshed_list();
 
     let mut disk_names: HashSet<String> = HashSet::new();
@@ -158,6 +162,7 @@ pub fn probe(has_battery: bool) -> Result<(Topology, HardwareHandles), TopologyE
     let handles = HardwareHandles {
         system,
         networks,
+        networks_read_at,
         disks,
         components,
     };
