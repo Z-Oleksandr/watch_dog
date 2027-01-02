@@ -377,6 +377,14 @@ Units are part of the wire contract and are consistent per field:
 5. A value the engine has no right to read is sent as `null`, never as 0. On macOS that is the case for the CPU, memory and run time of other users' processes, on Windows for the CPU and run time of protected ones, whose memory is known. Both only without root or administrator rights. Exception: on Linux a process that has used no CPU time at all until now shows 0 once more in the first list after it gets busy, which `sysinfo` does not let us detect.
 6. Missing hardware (no sensors, no disks) produces empty arrays and a `warn`, never an error or a panic.
 
+### What macOS and AMD GPUs Tell
+
+- **The load on macOS** is the larger of two values (`gpu::macos` has the reasons). Light work in short bursts reads high, by 20 points or more in our measurements. While another monitor or a second engine reads the GPU too, it can be off by about 20 points in either direction.
+- **Use per process on macOS** can be less than the load: overlapping work is booked on only one of the programs, and the work of a program that sets up a new command queue for every job is partly or wholly lost.
+- **The load of an AMD GPU** covers graphics and computing, not the encoding and decoding of video. One that sleeps reads 0, and new work on an idle one that may sleep can show up about 7 seconds late (`gpu::amd::power`).
+- **Use per process on an AMD GPU** includes the encoding and decoding of video, so it can be more than the load. The time a job waits behind another one counts too, so a program can show twice its use or more while others keep the GPU busy. It is `null` for programs that compute with ROCm and before kernel 5.19. A program that turns to the GPU after it was first listed shows 0 for up to 15 s, then `null` in one list (`GPU_FILE_SEARCH_EVERY_N_READS`).
+- **The processes of other users** are hidden in the order by GPU with an AMD GPU, unless the engine runs as root with `CAP_SYS_PTRACE`, which containers lack by default. On macOS none are.
+
 ### What NVIDIA GPUs Tell
 
 - **A GPU that may sleep** (`power/control` is not `on`, as in many laptops) is left out at startup, and the log names it. One that gets this setting later reads `null`. The process list does not count work on a GPU that was left out.
@@ -385,6 +393,11 @@ Units are part of the wire contract and are consistent per field:
 - **Use per process** covers the last 3 seconds. The driver looks about every 200 ms and credits only one program each time ([HAMi-core#429](https://github.com/Project-HAMi/HAMi-core/issues/429)), so the values jump while several share a GPU. Unlike the load, it includes the encoding and decoding of video.
 - **Programs that draw** are `null` until the driver has told the use of one of them (`reader::process_use`).
 - **In a container** with PIDs of its own there is no use per process (`sees_the_drivers_pids`). The load works if the GPU is passed in.
+
+### What Batteries Tell
+
+- On Linux some batteries report neither charging nor discharging while a charge limit holds them. They count as being on mains power, even without the charger.
+- On Windows a UPS connected by USB can be taken for a battery.
 
 ---
 
@@ -600,6 +613,7 @@ Places where the current code does not yet meet these rules. Fix them opportunis
 9. **`sysinfo` is held at 0.32**: from 0.33 on it merges temperature sensors that share a label, so of two identical NVMe drives only one is read and an overheating one can go unnoticed. `Components::refresh` and `Disks::refresh` also re-enumerate there, which [§10](#10-hardware-topology--measurements) forbids. Before upgrading, read the Linux hwmon sensors directly and refresh the remaining `Disk` and `Component` entries one by one. Dependabot ignores these versions until then.
 10. **A reader process stuck inside the kernel cannot be ended** ([§3](#3-architecture--code-organization), the NVIDIA reader process): if a call into the NVIDIA driver never returns from there, no signal helps, and the process stays until the driver lets go. The engine starts no second one meanwhile and logs it once.
 11. **NVIDIA support was tried on one real card only**: a Tesla T4 with driver 580.82.07, in a container. Idle and under full load, the gauge agreed with `nvidia-smi`, and so did what the reader process told about one busy program. Not tried on a real card: the GPU column itself, partial load, several GPUs, laptops, programs that draw, MIG. All of that was only run against imitations of NVIDIA's library.
+12. **AMD support has never run on a real card.** It was written from the documentation of the driver and tested with simulated files only.
 
 ---
 
