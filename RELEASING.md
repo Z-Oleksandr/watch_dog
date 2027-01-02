@@ -73,7 +73,7 @@ Published tags and releases are never moved or deleted.
 ## CI
 
 CI and the audits run on every PR into `main` or `demo_app`, on every push to `main`
-and on demand. `engine-macos` runs only on PRs into `main` that change `engine/`, and
+and on demand. `engine-macos` runs only on PRs into `main` that change code in `engine/`, and
 on demand. Every job fails on a finding, but GitHub only blocks a merge on checks that
 are marked as required in the `protect main` ruleset. All of these belong there except
 `engine-macos`, which would block every PR it does not run on. The release workflow
@@ -89,9 +89,9 @@ does not wait for them.
 | `audit-npm` | high and critical advisories in shipped packages, critical ones anywhere | in `front_panel/`: `npm audit --omit=dev --audit-level=high`, `npm audit --audit-level=critical` |
 | `audit-cargo` | vulnerable and unsound crates; unmaintained and yanked ones are only reported | in `engine/`: `cargo audit --deny unsound` |
 
-The GPU code of macOS is compiled by `engine-macos` and the release only, and Clippy
-runs on neither. So run the Clippy command of `engine` on a Mac before merging a change
-of it. Bring a PR up to date with `main` before merging, since the tests on macOS do not
+The macOS code is compiled by `engine-macos` and the release only, and Clippy runs on
+neither. So run the Clippy command of `engine` on a Mac before merging a change of the
+code in `engine/`. Bring a PR up to date with `main` before merging, since the tests on macOS do not
 run again afterwards.
 
 The audits (`.github/workflows/audit.yml`) also run weekly. New advisories are
