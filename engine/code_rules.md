@@ -209,7 +209,7 @@ Every outbound message carries a numeric `data_type`:
 | `data_type` | Payload | Sent |
 | --- | --- | --- |
 | `0` | `SystemData` — CPUs, disks, RAM, temperature sensors, optional `disks_temp_warning`, `has_battery`, `gpus` (`{ name }` each, the name `null` when unknown) and `has_process_gpu` | First message of every connection |
-| `1` | `SystemStats` — live readings, optional `disks_temperatures` (refreshed every `DISK_TEMP_INTERVAL`) `battery` (every `BATTERY_INTERVAL`) and `gpu_usage` | Every `STATS_INTERVAL` after `CLIENT_STREAM_DELAY` |
+| `1` | `SystemStats` — live readings, optional `disks_temperatures` (refreshed every `DISK_TEMP_INTERVAL`), `battery` (every `BATTERY_INTERVAL`) and `gpu_usage` | Every `STATS_INTERVAL` after `CLIENT_STREAM_DELAY` |
 | `2` | `SystemInfo` — host description, uptime, Docker version | Second message of every connection |
 | `3` | Log list | Reply to `get_log_list` |
 | `4` | Log data | Reply to `get_log_data` |

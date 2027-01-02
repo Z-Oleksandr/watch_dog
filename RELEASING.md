@@ -79,8 +79,9 @@ belong there. The release workflow does not wait for them.
 
 | Check | Runs | Locally |
 | --- | --- | --- |
-| `engine` | rustfmt, Clippy, build, tests | in `engine/`: `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` |
-| `engine-check (windows-latest)`, `engine-check (macos-latest)` | type-check for the other two release platforms | `cargo check --locked --all-targets` on that platform |
+| `engine` | rustfmt, Clippy, build, tests | in `engine/`: `cargo fmt --all --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings`, `cargo test --locked --workspace` |
+| `engine-check (windows-latest)` | type-check | `cargo check --locked --workspace --all-targets` on Windows |
+| `engine-check (macos-latest)` | Clippy and tests, since the GPU code of macOS is compiled nowhere else | on macOS the same Clippy and test commands as for `engine` |
 | `frontend` | ESLint, Prettier, Vitest, production and demo builds | in `front_panel/`: `npm run check`, `npm run build`, `npm run build:demo` |
 | `release-scripts` | ShellCheck, version computation tests | `shellcheck scripts/*.sh`, `scripts/test_compute_version.sh` |
 | `audit-npm` | high and critical advisories in shipped packages, critical ones anywhere | in `front_panel/`: `npm audit --omit=dev --audit-level=high`, `npm audit --audit-level=critical` |

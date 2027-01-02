@@ -319,7 +319,7 @@ The wire format is owned jointly with the engine. It is documented here and in t
 { "type": "start_log", "message": 4 }
 ```
 
-`type` is one of: `start_log`, `get_log_list`, `get_log_data`, `get_containers`, `start_container_output`, `stop_container_output`, `start_process_list` (`0` by CPU, `1` by RAM; a second one changes the order), `stop_process_list`. `message` is always a number. The engine ignores unknown types and unparseable JSON with a warning, so a typo on the client is a silent no-op. Types are constants in `protocol/`, never string literals at call sites.
+`type` is one of: `start_log`, `get_log_list`, `get_log_data`, `get_containers`, `start_container_output`, `stop_container_output`, `start_process_list` (`0` by CPU, `1` by RAM, `2` by GPU, only after `has_process_gpu`; a second one changes the order), `stop_process_list`. `message` is always a number. The engine ignores unknown types and unparseable JSON with a warning, so a typo on the client is a silent no-op. Types are constants in `protocol/`, never string literals at call sites.
 
 **Engine → Client**: every frame carries `data_type`:
 
@@ -344,14 +344,21 @@ every 10th frame) are both optional and missing on a machine without one. `batte
 is `null` after a failed read, otherwise `{ percent, external_power, charging }` with
 `percent` from 0 to 100.
 
+GPUs as well: `gpus` (topology) holds `{ name }` per GPU, the name `null` when
+unknown, and `gpu_usage` (stats) the load of each in percent, `null` after a failed
+read. Both are missing on a machine without a GPU the engine can read.
+`has_process_gpu` (topology) says that process lists carry `gpu` and that they can be
+ordered by it. An engine without it does not know that order, so never ask for it.
+
 `network_interval_ms` (stats) is the time over which `network_received` and
 `network_transmitted` were counted. A rate divides by it. Older engines do not send
 it; the panel then assumes one second.
 
-A process list carries `order` (`cpu` or `ram`), the `total` number of processes,
+A process list carries `order` (`cpu`, `ram` or `gpu`), the `total` number of processes,
 how many of them are `unreadable` for the engine in this order (ranked last whatever
 they use, so the panel shows the number) and up to 40 `processes` with `pid`, `name`,
-`cpu` (percent of one core), `ram` (MB) and `run_time` (seconds). `null` marks a value
+`cpu` (percent of one core), `ram` (MB), `run_time` (seconds) and, with
+`has_process_gpu`, `gpu` (percent of one GPU). `null` marks a value
 the engine could not read and is shown as `–`, never as 0. The first list takes about
 1.3 s, or 5.5 s after a failed read. An older engine ignores the request, so the
 panel gives up after 8 s.
@@ -884,6 +891,8 @@ What remains, ordered by value:
 - The top gauges and the teleprinter share the height that the other panels of
   the centre column leave (`.vitals-row` and `.display_2` in `deco.css`); the
   specifications take their height from the number of rows.
+- The side columns scroll when they are too long. `attachScrollHint` marks a column
+  while there is more below; the mark takes no room and is hidden from screen readers.
 - A menu function gets an `AbortSignal` from `features/activity.js` and checks it
   after every wait. Each switch ends the running function, so a late answer never
   takes over the buttons or the teleprinter.
@@ -903,4 +912,4 @@ What remains, ordered by value:
 
 ---
 
-**Last Updated**: 2027-01-01
+**Last Updated**: 2027-01-02
