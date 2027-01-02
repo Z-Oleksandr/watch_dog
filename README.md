@@ -5,7 +5,7 @@ The main idea is to be able to see the state of the server's system using any de
 
 The panel shows, live in the browser:
 
-- gauges for the CPU, the temperatures, the GPU (on macOS, and with an AMD card on Linux), the RAM, the network traffic, the storage with the temperature of each drive, and the battery if there is one. Select a heading with a number, for example "Storage", to see each of them;
+- gauges for the CPU, the temperatures, the GPU (on macOS, and with an AMD or NVIDIA card on Linux), the RAM, the network traffic, the storage with the temperature of each drive, and the battery if there is one. Select a heading with a number, for example "Storage", to see each of them;
 - the specifications of the machine;
 - a list of the heaviest processes, by CPU, GPU or RAM;
 - the output of running docker containers;
@@ -78,13 +78,14 @@ Note: the panel has no login. Anyone who can open it also sees the names of the 
 
 ### Engine configuration (optional)
 
-The engine reads three environment variables, all optional:
+The engine reads four environment variables, all optional:
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `WATCH_DOG_ADDR` | `0.0.0.0:8999` | Address the engine binds to. When started through the npm scripts it defaults to `127.0.0.1:8999`, since browsers reach it through the front panel's proxy. |
 | `WATCH_DOG_LOG` | `info` | Log verbosity: `off`, `error`, `warn`, `info`, `debug` or `trace`. `RUST_LOG` is honoured too. |
 | `WATCH_DOG_ALLOWED_ORIGINS` | none | Extra web origins that may connect, separated by commas, for example `https://panel.example.com`. Only needed in the cases [below](#reverse-proxies-and-other-origins). |
+| `WATCH_DOG_NVIDIA` | `on` | `off` makes the engine leave NVIDIA GPUs alone. Linux only. |
 
 The engine stops cleanly on `SIGINT` and `SIGTERM`, closing open browser connections with a proper close frame first, so `pm2 restart watch_dog` and `pm2 stop watch_dog` are safe.
 
@@ -133,7 +134,7 @@ Temperature section gauges turn their reading red at 90 °C, or earlier for a se
 ### Other gauges
 
 - Network: "Down" and "Up" show the current transfer rate in megabits per second (Mb/s). The range of each dial follows the traffic.
-- GPU: the gauge below the temperature shows how busy the GPU is. It appears on macOS and on Linux with an AMD GPU (`amdgpu` driver); with several GPUs it shows the busiest one.
+- GPU: the gauge below the temperature shows how busy the GPU is. It appears on macOS and on Linux with an AMD GPU (`amdgpu` driver) or an NVIDIA GPU (NVIDIA's own driver); with several GPUs it shows the busiest one.
 - Battery: on a machine with an internal battery, a fourth gauge in the top row shows its charge. A glowing `AC` above the needle hub means that the charger is connected, and a `+` after the charge that the battery is charging.
 
 ## Instruction manual:

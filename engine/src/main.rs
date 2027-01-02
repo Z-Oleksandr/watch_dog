@@ -34,8 +34,16 @@ use system_info::SystemInfoTemplate;
 use ws::origin::OriginPolicy;
 use ws::AppContext;
 
+fn main() -> ExitCode {
+    #[cfg(target_os = "linux")]
+    if let Some(code) = gpu::run_reader_if_asked(std::env::args_os()) {
+        return code;
+    }
+    run_engine()
+}
+
 #[tokio::main]
-async fn main() -> ExitCode {
+async fn run_engine() -> ExitCode {
     if let Err(e) = logging::init() {
         eprintln!("Failed to install the logger: {}", e);
         return ExitCode::FAILURE;
@@ -45,9 +53,10 @@ async fn main() -> ExitCode {
         .await
         .unwrap_or(false);
 
-    let gpu = background_read::ask("look for a GPU", gpu::detect)
-        .await
-        .unwrap_or_default();
+    let shutdown = CancellationToken::new();
+    let tracker = TaskTracker::new();
+
+    let gpu = gpu::find(&tracker, &shutdown).await;
 
     let (gpus, has_process_gpu) = (gpu.gpus, gpu.processes.is_some());
 
@@ -78,8 +87,6 @@ async fn main() -> ExitCode {
     let info_template = Arc::new(SystemInfoTemplate::probe(docker.version()));
 
     let topology = Arc::new(topology);
-    let shutdown = CancellationToken::new();
-    let tracker = TaskTracker::new();
 
     let stats = sampler::spawn(
         Arc::clone(&topology),
