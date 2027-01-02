@@ -128,12 +128,21 @@ fn the_host_lists_this_test_with_its_memory() {
 }
 
 #[test]
-fn a_process_without_gpu_work_uses_zero() {
-    let mut samples = [sample(1, None, None), sample(2, None, None)];
-    add_gpu_use(&mut samples, Some(&ProcessLoads::from([(2, 61.3)])));
+fn only_processes_that_can_be_read_have_a_gpu_use() {
+    let mut samples = [1, 2, 3].map(|pid| sample(pid, None, None));
+    let loads = ProcessLoads {
+        used: HashMap::from([(2, 61.3)]),
+        hidden: HashSet::from([3]),
+        ..ProcessLoads::default()
+    };
+    add_gpu_use(&mut samples, Some(&loads));
     assert_eq!(
-        (samples[0].gpu, samples[1].gpu),
-        (Some(Some(0.0)), Some(Some(61.3)))
+        samples.each_ref().map(|sample| sample.gpu),
+        [Some(Some(0.0)), Some(Some(61.3)), Some(None)]
+    );
+    assert_eq!(
+        samples.each_ref().map(|sample| sample.is_gpu_hidden),
+        [false, false, true]
     );
 }
 
@@ -174,7 +183,7 @@ fn a_gpu_read_that_never_returns_does_not_hold_up_the_list() {
 #[test]
 fn a_new_reader_does_not_show_gpu_use_from_before() {
     let gpu = GpuReads::from_read(BackgroundRead::new("GPU", || {
-        Ok::<_, String>(Some(ProcessLoads::new()))
+        Ok::<_, String>(Some(ProcessLoads::default()))
     }));
     gpu.start();
     while gpu.latest().is_none() {

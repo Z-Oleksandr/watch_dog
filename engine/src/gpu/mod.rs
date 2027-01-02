@@ -3,36 +3,51 @@
 //! The GPUs are looked up once at startup and keep their positions. Reading them
 //! goes through their drivers, which may hang, so callers use `background_read`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
 mod busy_time;
 
 #[cfg(any(target_os = "linux", all(unix, test)))]
 mod amd;
 #[cfg(target_os = "macos")]
 mod macos;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 mod unsupported;
 
+#[cfg(target_os = "linux")]
+pub use amd::{detect, LoadReader, ProcessReader};
 #[cfg(target_os = "macos")]
 pub use macos::{detect, LoadReader, ProcessReader};
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub use unsupported::{detect, LoadReader, ProcessReader};
-#[cfg(target_os = "linux")]
-pub use {
-    amd::{detect, LoadReader},
-    unsupported::ProcessReader,
-};
 
 /// Load per GPU in percent, 0 to 100. `None` for one that could not be read.
 pub type GpuLoads = Vec<Option<f32>>;
 
-/// What the GPUs are used for, by PID: percent of one GPU's time, so a process
-/// that keeps two GPUs busy has 200. A process that is missing used none.
-pub type ProcessLoads = HashMap<u32, f32>;
+/// What the processes use of the GPUs, by PID.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ProcessLoads {
+    /// Percent of one GPU's time, so a process that keeps two GPUs busy has 200.
+    pub used: HashMap<u32, f32>,
+    /// Processes that use a GPU in a way the driver does not account for.
+    pub unaccounted: HashSet<u32>,
+    /// Processes the engine has no right to look at.
+    pub hidden: HashSet<u32>,
+}
+
+impl ProcessLoads {
+    /// The use of one process; `None` if it is not known. One that is not
+    /// mentioned anywhere used nothing.
+    pub fn of(&self, pid: u32) -> Option<f32> {
+        if self.unaccounted.contains(&pid) || self.hidden.contains(&pid) {
+            return None;
+        }
+        Some(self.used.get(&pid).copied().unwrap_or(0.0))
+    }
+}
 
 /// The GPUs of this machine and what reads them. Without a GPU that can be read
 /// the list is empty and there are no readers.
@@ -83,8 +98,8 @@ fn one_decimal(percent: f64) -> f32 {
 /// Adds the shares of the GPUs up per process. Parts of one GPU's work can be
 /// counted over slightly different times, so no process gets more than all of
 /// it.
-#[cfg(any(target_os = "macos", test))]
-fn to_process_loads(shares: impl Iterator<Item = ((usize, u32), f64)>) -> ProcessLoads {
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+fn to_used(shares: impl Iterator<Item = ((usize, u32), f64)>) -> HashMap<u32, f32> {
     let mut by_gpu: HashMap<(usize, u32), f64> = HashMap::new();
     for (gpu_and_pid, share) in shares {
         *by_gpu.entry(gpu_and_pid).or_default() += share;
@@ -118,17 +133,25 @@ mod tests {
             ((0, 8), 0.0),
         ];
         assert_eq!(
-            to_process_loads(shares.into_iter()),
+            to_used(shares.into_iter()),
             HashMap::from([(7, 110.0), (8, 0.0)])
         );
     }
 
     #[test]
+    fn an_unknown_use_is_not_shown_as_none() {
+        let loads = ProcessLoads {
+            used: HashMap::from([(1, 12.5), (2, 30.0)]),
+            unaccounted: HashSet::from([2]),
+            hidden: HashSet::from([3]),
+        };
+        let shown: Vec<Option<f32>> = (1..=4).map(|pid| loads.of(pid)).collect();
+        assert_eq!(shown, vec![Some(12.5), None, None, Some(0.0)]);
+    }
+
+    #[test]
     fn a_process_gets_no_more_than_all_of_each_gpu() {
         let shares = [((0, 7), 80.0), ((0, 7), 30.0), ((1, 7), 5.0)];
-        assert_eq!(
-            to_process_loads(shares.into_iter()),
-            HashMap::from([(7, 105.0)])
-        );
+        assert_eq!(to_used(shares.into_iter()), HashMap::from([(7, 105.0)]));
     }
 }

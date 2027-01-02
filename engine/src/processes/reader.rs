@@ -95,7 +95,8 @@ impl ReadProcesses for SystemReader {
 /// Fills in the GPU column. Without `loads` it is unknown for every process.
 fn add_gpu_use(samples: &mut [ProcessSample], loads: Option<&ProcessLoads>) {
     for sample in samples {
-        sample.gpu = Some(loads.map(|loads| loads.get(&sample.pid).copied().unwrap_or(0.0)));
+        sample.gpu = Some(loads.and_then(|loads| loads.of(sample.pid)));
+        sample.is_gpu_hidden = loads.is_some_and(|loads| loads.hidden.contains(&sample.pid));
     }
 }
 
@@ -183,6 +184,7 @@ fn to_sample(raw: RawProcess, reads: u32) -> ProcessSample {
         cpu: has_cpu_reading.then(|| (raw.cpu * 10.0).round() / 10.0),
         ram: (raw.memory != 0).then(|| raw.memory.saturating_add(BYTES_PER_MB / 2) / BYTES_PER_MB),
         gpu: None,
+        is_gpu_hidden: false,
         run_time: is_readable.then_some(raw.run_time),
     }
 }

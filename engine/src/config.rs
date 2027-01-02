@@ -34,7 +34,7 @@ pub const PLATFORM_READ_LIMIT: Duration = Duration::from_secs(5);
 
 /// Age from which the busy times of the previous read are no longer compared
 /// with the present ones, so that the time without a client never counts.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
 pub const GPU_BASELINE_LIMIT: Duration = Duration::from_secs(10);
 
 /// Readings of 0 % in a row after which a GPU that may fall asleep is left alone
@@ -46,6 +46,13 @@ pub const GPU_IDLE_READINGS_BEFORE_REST: u32 = 5;
 /// before it is looked at again.
 #[cfg(any(target_os = "linux", all(unix, test)))]
 pub const GPU_REST_MARGIN: Duration = Duration::from_secs(2);
+
+/// Process lists from one search of all open files for GPU files to the next.
+/// On Linux a search takes 15 ms of CPU time with 400 processes that have 13,000
+/// files open. In between only new processes and the files already found are
+/// read, so a program that turns to the GPU late appears after 15 s at most.
+#[cfg(any(target_os = "linux", all(unix, test)))]
+pub const GPU_FILE_SEARCH_EVERY_N_READS: u32 = 5;
 
 /// What the first GPU reading after a pause is measured over, so that a client
 /// does not wait for a second read.

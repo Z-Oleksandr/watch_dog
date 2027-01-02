@@ -19,7 +19,7 @@ use std::time::Instant;
 use gpu_registry::{Accelerator, Client};
 
 use super::busy_time::BusyTime;
-use super::{to_load, to_process_loads, Detected, Gpu, GpuLoads, ProcessLoads};
+use super::{to_load, to_used, Detected, Gpu, GpuLoads, ProcessLoads};
 use crate::config;
 
 /// A client of one GPU: the GPU's position and the client's registry ID.
@@ -124,11 +124,12 @@ impl ProcessReader {
         .ok_or("the list of GPU clients kept changing")?;
 
         let shares = self.busy_time.advance(Instant::now(), busy_ns);
-        Ok(shares.map(|shares| {
-            to_process_loads(shares.into_iter().filter_map(|(key, share)| {
+        Ok(shares.map(|shares| ProcessLoads {
+            used: to_used(shares.into_iter().filter_map(|(key, share)| {
                 let (position, _) = key;
                 Some(((position, *owners.get(&key)?), share))
-            }))
+            })),
+            ..ProcessLoads::default()
         }))
     }
 }
@@ -218,6 +219,6 @@ mod tests {
             .pop()
             .flatten()
             .expect("the second read has a baseline");
-        assert!(loads.values().all(|load| (0.0..=limit).contains(load)));
+        assert!(loads.used.values().all(|load| (0.0..=limit).contains(load)));
     }
 }

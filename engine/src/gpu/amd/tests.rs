@@ -6,8 +6,8 @@ use super::*;
 use crate::config;
 
 const SECOND: Duration = Duration::from_secs(1);
-const FIRST: &str = "0000:03:00.0";
-const SECOND_CARD: &str = "0000:0b:00.0";
+pub const FIRST: &str = "0000:03:00.0";
+pub const SECOND_CARD: &str = "0000:0b:00.0";
 
 /// A throwaway directory shaped like `/sys`, removed on drop.
 pub struct FakeSystem {
@@ -31,12 +31,17 @@ impl FakeSystem {
     /// An amdgpu card the way the driver sets it up: awake, and allowed to sleep
     /// after five idle seconds.
     pub fn with_card(self, number: u32, address: &str) -> Self {
-        let node = self.drm_dir().join(format!("card{number}"));
-        fs::create_dir_all(&node).expect("the node is created");
         self.write(address, BUSY_PERCENT, "0\n");
         self.write(address, "power/runtime_status", "active\n");
         self.write(address, "power/control", "auto\n");
         self.write(address, "power/autosuspend_delay_ms", "5000\n");
+        self.with_node(&format!("card{number}"), address)
+    }
+
+    /// Another entry of the DRM directory that belongs to a card.
+    pub fn with_node(self, name: &str, address: &str) -> Self {
+        let node = self.drm_dir().join(name);
+        fs::create_dir_all(&node).expect("the node is created");
         symlink(self.device(address), node.join("device")).expect("the link is created");
         self
     }
@@ -60,8 +65,16 @@ impl FakeSystem {
         fs::remove_file(self.device(address).join(file)).expect("the file is removed");
     }
 
+    pub fn proc_dir(&self) -> PathBuf {
+        self.root.join("proc")
+    }
+
+    pub fn detect(&self) -> Detected<LoadReader, ProcessReader> {
+        detect_in(&self.drm_dir(), &self.proc_dir())
+    }
+
     fn reader(&self) -> LoadReader {
-        detect_in(&self.drm_dir()).loads.expect("a GPU is found")
+        self.detect().loads.expect("a GPU is found")
     }
 }
 
@@ -88,9 +101,13 @@ fn loads_while(system: &FakeSystem, reader: &mut LoadReader, busy: &[u32]) -> Ve
 #[test]
 fn a_machine_without_a_gpu_has_none() {
     let system = FakeSystem::new();
-    let detected = detect_in(&system.drm_dir());
+    let detected = system.detect();
     assert!(detected.gpus.is_empty() && detected.loads.is_none());
-    assert!(detect_in(Path::new("/no/such/directory")).loads.is_none());
+    assert!(
+        detect_in(Path::new("/no/such/directory"), Path::new("/proc"))
+            .loads
+            .is_none()
+    );
 }
 
 #[test]
@@ -101,29 +118,28 @@ fn cards_are_listed_by_address_and_named_where_the_driver_knows() {
     system.write(SECOND_CARD, "product_name", "AMD Instinct MI210\n");
     system.write(FIRST, "product_name", "\n");
     assert_eq!(
-        detect_in(&system.drm_dir()).gpus,
+        system.detect().gpus,
         vec![Gpu { name: None }, Gpu::named("AMD Instinct MI210")]
     );
 }
 
 #[test]
 fn connectors_render_nodes_and_other_drivers_are_no_cards() {
-    let system = FakeSystem::new().with_card(1, FIRST);
-    for name in ["card1-DP-1", "renderD128", "card"] {
-        let node = system.drm_dir().join(name);
-        fs::create_dir_all(&node).expect("the node is created");
-        symlink(system.device(FIRST), node.join("device")).expect("the link is created");
-    }
-    let system = system.with_card(0, "0000:00:02.0");
+    let system = FakeSystem::new()
+        .with_card(1, FIRST)
+        .with_node("card1-DP-1", FIRST)
+        .with_node("renderD128", FIRST)
+        .with_node("card", FIRST)
+        .with_card(0, "0000:00:02.0");
     system.remove("0000:00:02.0", BUSY_PERCENT);
-    assert_eq!(detect_in(&system.drm_dir()).gpus.len(), 1);
+    assert_eq!(system.detect().gpus.len(), 1);
 }
 
 #[test]
 fn an_awake_card_without_a_readable_load_is_left_out() {
     let system = FakeSystem::new().with_card(0, FIRST);
     system.write(FIRST, BUSY_PERCENT, "");
-    assert!(detect_in(&system.drm_dir()).gpus.is_empty());
+    assert!(system.detect().gpus.is_empty());
 }
 
 #[test]

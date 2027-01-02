@@ -49,6 +49,9 @@ pub struct ProcessSample {
     /// Left out where it cannot be read for any process.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gpu: Option<Option<f32>>,
+    /// Whether `gpu` is missing because the engine has no right to read it.
+    #[serde(skip)]
+    pub is_gpu_hidden: bool,
     /// Seconds since the process started.
     pub run_time: Option<u64>,
 }
@@ -56,15 +59,14 @@ pub struct ProcessSample {
 impl ProcessSample {
     /// Whether the engine has no right to read the value this order ranks by.
     /// Without that right the start time is missing too, which tells it apart
-    /// from a value that is not there yet or does not exist. GPU use is readable
-    /// for every process or for none.
+    /// from a value that is not there yet or does not exist. For GPU use the
+    /// start time says nothing, since other rights apply.
     fn is_unreadable(&self, order: ProcessOrder) -> bool {
-        let is_value_missing = match order {
-            ProcessOrder::Cpu => self.cpu.is_none(),
-            ProcessOrder::Ram => self.ram.is_none(),
-            ProcessOrder::Gpu => false,
-        };
-        self.run_time.is_none() && is_value_missing
+        match order {
+            ProcessOrder::Cpu => self.run_time.is_none() && self.cpu.is_none(),
+            ProcessOrder::Ram => self.run_time.is_none() && self.ram.is_none(),
+            ProcessOrder::Gpu => self.is_gpu_hidden,
+        }
     }
 }
 
@@ -192,6 +194,7 @@ pub(crate) mod tests {
             cpu,
             ram,
             gpu: None,
+            is_gpu_hidden: false,
             run_time: Some(60),
         }
     }
@@ -275,6 +278,23 @@ pub(crate) mod tests {
             .expect("the samples serialize");
         assert_eq!(parsed(&frames, ProcessOrder::Cpu)["unreadable"], 1);
         assert_eq!(parsed(&frames, ProcessOrder::Ram)["unreadable"], 1);
+    }
+
+    #[test]
+    fn processes_whose_gpu_use_is_hidden_are_counted_by_gpu_only() {
+        let foreign = ProcessSample {
+            gpu: Some(None),
+            is_gpu_hidden: true,
+            ..sample(1, Some(1.0), Some(1))
+        };
+        let unaccounted = ProcessSample {
+            gpu: Some(None),
+            ..sample(2, Some(1.0), Some(1))
+        };
+        let frames = ProcessFrames::build(&[foreign, unaccounted]).expect("the samples serialize");
+        assert_eq!(parsed(&frames, ProcessOrder::Gpu)["unreadable"], 1);
+        assert_eq!(parsed(&frames, ProcessOrder::Cpu)["unreadable"], 0);
+        assert!(!frames.in_order(ProcessOrder::Gpu).contains("hidden"));
     }
 
     #[test]

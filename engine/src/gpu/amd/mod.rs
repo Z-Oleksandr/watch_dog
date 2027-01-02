@@ -1,6 +1,8 @@
-//! AMD GPUs on Linux, through the files the amdgpu driver offers in sysfs.
+//! AMD GPUs on Linux, through the files the amdgpu driver offers in sysfs and,
+//! per process, in procfs.
 //! See <https://docs.kernel.org/gpu/amdgpu/thermal.html>.
 
+use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -12,9 +14,16 @@ use super::{to_load, Detected, Gpu, GpuLoads};
 use power::{PowerState, Rest};
 
 mod power;
+mod processes;
+
+pub use processes::ProcessReader;
 
 #[cfg(target_os = "linux")]
 const DRM_DIR: &str = "/sys/class/drm";
+#[cfg(target_os = "linux")]
+const PROC_DIR: &str = "/proc";
+/// Where programs open the nodes listed in `DRM_DIR`.
+const NODE_DIR: &str = "/dev/dri";
 const BUSY_PERCENT: &str = "gpu_busy_percent";
 
 /// One GPU found at startup.
@@ -34,15 +43,16 @@ pub struct LoadReader {
 /// Finds the GPUs whose load can be read, in the order of their PCI addresses.
 /// Blocks.
 #[cfg(target_os = "linux")]
-pub fn detect() -> Detected<LoadReader> {
-    detect_in(Path::new(DRM_DIR))
+pub fn detect() -> Detected<LoadReader, ProcessReader> {
+    detect_in(Path::new(DRM_DIR), Path::new(PROC_DIR))
 }
 
-fn detect_in(drm_dir: &Path) -> Detected<LoadReader> {
+fn detect_in(drm_dir: &Path, proc_dir: &Path) -> Detected<LoadReader, ProcessReader> {
     let devices = find_devices(drm_dir);
     if devices.is_empty() {
         return Detected::default();
     }
+    let nodes = find_nodes(drm_dir, &devices);
     Detected {
         gpus: devices
             .iter()
@@ -53,7 +63,7 @@ fn detect_in(drm_dir: &Path) -> Detected<LoadReader> {
         loads: Some(LoadReader {
             cards: devices.into_iter().map(Card::new).collect(),
         }),
-        processes: None,
+        processes: Some(ProcessReader::new(proc_dir, nodes)),
     }
 }
 
@@ -71,6 +81,21 @@ fn find_devices(drm_dir: &Path) -> Vec<PathBuf> {
         .collect();
     devices.sort();
     devices
+}
+
+/// The position of the GPU behind every node a program can open to use it.
+fn find_nodes(drm_dir: &Path, devices: &[PathBuf]) -> HashMap<PathBuf, usize> {
+    let Ok(entries) = fs::read_dir(drm_dir) else {
+        return HashMap::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let device = fs::canonicalize(entry.path().join("device")).ok()?;
+            let position = devices.iter().position(|known| *known == device)?;
+            Some((Path::new(NODE_DIR).join(entry.file_name()), position))
+        })
+        .collect()
 }
 
 fn is_card(name: &str) -> bool {

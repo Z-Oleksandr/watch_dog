@@ -11,6 +11,8 @@ use crate::config;
 /// never given to another one.
 pub struct BusyTime<K> {
     previous: Option<Reading<K>>,
+    /// Whether a counter that went down is held at its highest value.
+    is_holding: bool,
 }
 
 struct Reading<K> {
@@ -18,9 +20,26 @@ struct Reading<K> {
     busy_ns: HashMap<K, u64>,
 }
 
-impl<K: Eq + Hash + Copy> BusyTime<K> {
+impl<K: Eq + Hash + Clone> BusyTime<K> {
+    /// For counters that go down when a part of what they add up is closed, and
+    /// count on from there.
+    #[cfg(any(target_os = "macos", test))]
     pub fn new() -> Self {
-        BusyTime { previous: None }
+        BusyTime {
+            previous: None,
+            is_holding: false,
+        }
+    }
+
+    /// For counters that go down by mistake and come back. Their highest value
+    /// is kept until they pass it, as the kernel asks for the ones of a DRM
+    /// client.
+    #[cfg(any(target_os = "linux", test))]
+    pub fn holding_the_highest() -> Self {
+        BusyTime {
+            previous: None,
+            is_holding: true,
+        }
     }
 
     /// Whether the next read at `now` has something recent to be compared with.
@@ -37,12 +56,21 @@ impl<K: Eq + Hash + Copy> BusyTime<K> {
     /// A counter that is new started within the interval, so all of its time
     /// counts. One that went down lost the time of something that was closed;
     /// what it did meanwhile is unknown and taken as nothing.
-    pub fn advance(&mut self, now: Instant, busy_ns: HashMap<K, u64>) -> Option<HashMap<K, f64>> {
+    pub fn advance(
+        &mut self,
+        now: Instant,
+        mut busy_ns: HashMap<K, u64>,
+    ) -> Option<HashMap<K, f64>> {
         let shares = self
             .previous
             .as_ref()
             .filter(|previous| previous.is_recent(now))
             .map(|previous| previous.shares_until(now, &busy_ns));
+        if let Some(previous) = self.previous.as_ref().filter(|_| self.is_holding) {
+            for (key, busy) in &mut busy_ns {
+                *busy = previous.busy_ns.get(key).copied().unwrap_or(0).max(*busy);
+            }
+        }
         self.previous = Some(Reading {
             taken: now,
             busy_ns,
@@ -51,7 +79,7 @@ impl<K: Eq + Hash + Copy> BusyTime<K> {
     }
 }
 
-impl<K: Eq + Hash + Copy> Reading<K> {
+impl<K: Eq + Hash + Clone> Reading<K> {
     fn is_recent(&self, now: Instant) -> bool {
         let age = now.saturating_duration_since(self.taken);
         !age.is_zero() && age <= config::GPU_BASELINE_LIMIT
@@ -64,7 +92,7 @@ impl<K: Eq + Hash + Copy> Reading<K> {
             .map(|(key, busy)| {
                 let before = self.busy_ns.get(key).copied().unwrap_or(0);
                 let share = busy.saturating_sub(before) as f64 / interval_ns * 100.0;
-                (*key, share)
+                (key.clone(), share)
             })
             .collect()
     }
@@ -126,6 +154,17 @@ mod tests {
         let later = busy_time.advance(start + 2 * SECOND, ms(&[(1, 400)]));
         assert_eq!(dropped, Some(HashMap::from([(1, 0.0)])));
         assert_eq!(later, Some(HashMap::from([(1, 30.0)])));
+    }
+
+    #[test]
+    fn a_held_counter_counts_on_once_it_passes_its_highest_value() {
+        let start = Instant::now();
+        let mut busy_time = BusyTime::holding_the_highest();
+        busy_time.advance(start, ms(&[(1, 900)]));
+        let dropped = busy_time.advance(start + SECOND, ms(&[(1, 100)]));
+        let back = busy_time.advance(start + 2 * SECOND, ms(&[(1, 1150)]));
+        assert_eq!(dropped, Some(HashMap::from([(1, 0.0)])));
+        assert_eq!(back, Some(HashMap::from([(1, 25.0)])));
     }
 
     #[test]
