@@ -129,7 +129,9 @@ enabled under Settings → Advanced Security; the file alone does not turn them 
 - `ignore` entries in the file hold back versions that do not fit this project, each
   with its reason. They use `update-types`, which security updates ignore. An entry
   with `versions` would block security updates too.
-- `webpack` is also pinned to an exact version in `front_panel/package.json`, so that
-  `npm update` does not move it. The entry in the file says when to lift both.
+- `webpack` and `minimizer-webpack-plugin` updates each come in a PR of their own, because
+  a new version can rewrite every shipped script. Compare the panel with the release
+  before, 3D controls and charts included. Such a PR does not release; the scripts ship
+  with the next release.
 - Dependabot updates only the crates named in `engine/Cargo.toml`, apart from security
   fixes. Run `cargo update` in `engine/` from time to time for the others.

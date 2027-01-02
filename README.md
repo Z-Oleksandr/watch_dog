@@ -21,7 +21,7 @@ The panel shows, live in the browser:
 
 ### Prerequisites:
 
--   You need to have Node.js 22 or newer and npm installed in order to run the front-end of the app.
+-   You need to have Node.js 22 or newer and npm installed in order to run the front-end of the app. Building it from source needs Node.js 22.18 or newer.
 
 ### Steps (from a release, recommended):
 
