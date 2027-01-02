@@ -329,6 +329,7 @@ The engine is a guest on the machine it measures.
 6. **No O(n²) growth over time.** Long-running jobs must not re-read, re-parse or re-sort accumulated data on every iteration.
 7. **Avoid allocations and clones on the per-tick path**; pre-size collections (`Vec::with_capacity`) where the size is known.
 8. **Measure before optimizing and document why.** Performance-motivated code carries a comment with the reason and the measured cost (see `config::TEMP_INTERVAL`).
+9. **Never wake a sleeping device to measure it.** An AMD GPU is read only after `power/runtime_status` has shown that it is awake, and one that is idle and may sleep is left alone for as long as falling asleep takes (`gpu::amd`).
 
 ---
 

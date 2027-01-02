@@ -37,6 +37,16 @@ pub const PLATFORM_READ_LIMIT: Duration = Duration::from_secs(5);
 #[cfg(any(target_os = "macos", test))]
 pub const GPU_BASELINE_LIMIT: Duration = Duration::from_secs(10);
 
+/// Readings of 0 % in a row after which a GPU that may fall asleep is left alone
+/// for a while. One or two also occur in the gaps of a running job.
+#[cfg(any(target_os = "linux", all(unix, test)))]
+pub const GPU_IDLE_READINGS_BEFORE_REST: u32 = 5;
+
+/// Added to the time a GPU waits before it falls asleep, so that it has done so
+/// before it is looked at again.
+#[cfg(any(target_os = "linux", all(unix, test)))]
+pub const GPU_REST_MARGIN: Duration = Duration::from_secs(2);
+
 /// What the first GPU reading after a pause is measured over, so that a client
 /// does not wait for a second read.
 #[cfg(target_os = "macos")]

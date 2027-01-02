@@ -10,15 +10,22 @@ use serde::Serialize;
 #[cfg(any(target_os = "macos", test))]
 mod busy_time;
 
+#[cfg(any(target_os = "linux", all(unix, test)))]
+mod amd;
 #[cfg(target_os = "macos")]
-#[path = "macos.rs"]
-mod platform;
-
+mod macos;
 #[cfg(not(target_os = "macos"))]
-#[path = "unsupported.rs"]
-mod platform;
+mod unsupported;
 
-pub use platform::{detect, LoadReader, ProcessReader};
+#[cfg(target_os = "macos")]
+pub use macos::{detect, LoadReader, ProcessReader};
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub use unsupported::{detect, LoadReader, ProcessReader};
+#[cfg(target_os = "linux")]
+pub use {
+    amd::{detect, LoadReader},
+    unsupported::ProcessReader,
+};
 
 /// Load per GPU in percent, 0 to 100. `None` for one that could not be read.
 pub type GpuLoads = Vec<Option<f32>>;
@@ -29,11 +36,20 @@ pub type ProcessLoads = HashMap<u32, f32>;
 
 /// The GPUs of this machine and what reads them. Without a GPU that can be read
 /// the list is empty and there are no readers.
-#[derive(Default)]
-pub struct Detected {
+pub struct Detected<L = LoadReader, P = ProcessReader> {
     pub gpus: Vec<Gpu>,
-    pub loads: Option<LoadReader>,
-    pub processes: Option<ProcessReader>,
+    pub loads: Option<L>,
+    pub processes: Option<P>,
+}
+
+impl<L, P> Default for Detected<L, P> {
+    fn default() -> Self {
+        Detected {
+            gpus: Vec::new(),
+            loads: None,
+            processes: None,
+        }
+    }
 }
 
 /// One GPU as announced to the panel.
@@ -54,12 +70,12 @@ impl Gpu {
 }
 
 /// Limits a load to what a GPU can do, at the one decimal that is shown.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
 fn to_load(percent: f64) -> f32 {
     one_decimal(percent.clamp(0.0, 100.0))
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
 fn one_decimal(percent: f64) -> f32 {
     ((percent * 10.0).round() / 10.0) as f32
 }
