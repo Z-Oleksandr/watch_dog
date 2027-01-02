@@ -148,7 +148,7 @@ On Linux, some batteries report neither charging nor discharging when a charge l
 
 The gauge below the temperature shows how busy the GPU is, refreshed every second. It appears on macOS and on Linux with an AMD GPU (`amdgpu` driver); with any other GPU, and on Windows, the panel has no GPU gauge. With several GPUs the gauge shows the busiest one; select the heading to see each of them. The number reads `--` while a GPU cannot be read.
 
-- macOS: the gauge shows the larger of the two values the system offers. Light work in short bursts reads high, up to about 18 points in our measurements. While another monitor or a second engine reads the GPU too, the two can disturb each other, and the number can jump or read lower.
+- macOS: the gauge shows the larger of the two values the system offers. Light work in short bursts reads high, by 20 points or more in our measurements. While another monitor or a second engine reads the GPU too, the gauge can jump or read up to about 20 points too low or, with long jobs, too high.
 - Linux: **support for AMD GPUs was written from the documentation of the driver and tested with simulated files only. It has never run on a real card.** Reports are welcome. The engine does not wake a sleeping GPU to read it and shows 0 % for it. An idle GPU that may go to sleep is read only about every 7 seconds, so new work can show up that much later. The gauge covers graphics and computing, not the encoding and decoding of video.
 
 What single programs use is in the [list of processes](#show-the-heaviest-processes).
