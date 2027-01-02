@@ -29,8 +29,8 @@ pub const DISK_TEMP_INTERVAL: Duration = Duration::from_secs(30);
 pub const BATTERY_INTERVAL: Duration = Duration::from_secs(10);
 
 /// How long a battery call may take, normally about a millisecond, before the
-/// panel shows that there is no reading. At startup it means no battery.
-pub const BATTERY_READ_LIMIT: Duration = Duration::from_secs(5);
+/// panel shows that there is no reading. At startup it means that there is none.
+pub const PLATFORM_READ_LIMIT: Duration = Duration::from_secs(5);
 
 /// Warning threshold for spinning disks, in °C. HDD datasheets rate operation
 /// up to 55-60 °C and failure rates rise well before that, so the drive's own

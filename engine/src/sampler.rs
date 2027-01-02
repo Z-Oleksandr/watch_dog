@@ -6,8 +6,8 @@ use tokio::time::{interval, MissedTickBehavior};
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
-use crate::battery;
-use crate::battery_monitor::{BatteryMonitor, ReadBattery};
+use crate::background_read::BackgroundRead;
+use crate::battery::{self, BatteryStatus};
 use crate::config;
 use crate::disk_temps::read_disk_temperatures;
 use crate::system_stats::{self, SystemStats};
@@ -70,9 +70,12 @@ pub fn spawn(
 ) -> StatsSender {
     let (tx, _rx) = broadcast::channel::<Arc<StatsSnapshot>>(config::BROADCAST_CAPACITY);
     let sender = tx.clone();
+    let battery = topology
+        .has_battery
+        .then(|| BackgroundRead::new("Battery", battery::read));
 
     tracker.spawn(async move {
-        run(topology, handles, battery::read, tx, shutdown).await;
+        run(topology, handles, battery, tx, shutdown).await;
     });
 
     sender
@@ -81,7 +84,7 @@ pub fn spawn(
 async fn run(
     topology: Arc<Topology>,
     handles: HardwareHandles,
-    read_battery: ReadBattery,
+    mut battery: Option<BackgroundRead<BatteryStatus>>,
     tx: StatsSender,
     shutdown: CancellationToken,
 ) {
@@ -91,9 +94,6 @@ async fn run(
     let mut temp_cadence = Cadence::new(config::temp_every_n_ticks());
     let mut disk_temp_cadence = Cadence::new(config::disk_temp_every_n_ticks());
     let mut battery_cadence = Cadence::new(config::battery_every_n_ticks());
-    let mut battery = topology
-        .has_battery
-        .then(|| BatteryMonitor::new(read_battery));
     let mut handles = Some(handles);
     let mut cached_temperatures: Vec<f32> = Vec::new();
     let mut cached_disk_temperatures: Vec<Option<f32>> = Vec::new();
@@ -141,9 +141,9 @@ async fn run(
         let previous_disk_temperatures = cached_disk_temperatures.clone();
         let battery_status = battery.as_mut().map(|battery| {
             if battery_cadence.tick() {
-                battery.start_read();
+                battery.start();
             }
-            battery.status()
+            battery.latest()
         });
 
         // sysinfo reads procfs and sysfs synchronously. Reading an NVMe
@@ -216,8 +216,8 @@ mod tests {
     use serde_json::Value;
     use sysinfo::{Components, Disks, Networks, System};
 
-    use crate::battery::{BatteryError, BatteryStatus};
-    use crate::battery_monitor::tests::{never_return, HALF_FULL};
+    use crate::background_read::tests::never_return;
+    use crate::battery::BatteryError;
     use crate::disk_temps::DiskTempRegistry;
     use crate::temperatures::init_temp_sensors;
 
@@ -301,6 +301,14 @@ mod tests {
         }
     }
 
+    type ReadBattery = fn() -> Result<BatteryStatus, BatteryError>;
+
+    const HALF_FULL: BatteryStatus = BatteryStatus {
+        percent: 50.0,
+        external_power: false,
+        charging: false,
+    };
+
     /// Real time after which something that should happen counts as missing.
     const PATIENCE: Duration = Duration::from_secs(10);
 
@@ -326,7 +334,7 @@ mod tests {
         let task = tokio::spawn(run(
             topology,
             handles,
-            read,
+            has_battery.then(|| BackgroundRead::new("Battery", read)),
             sender.clone(),
             shutdown.clone(),
         ));

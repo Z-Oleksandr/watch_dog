@@ -8,8 +8,8 @@ use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
+mod background_read;
 mod battery;
-mod battery_monitor;
 mod config;
 mod disk_temps;
 mod docker_mon;
@@ -38,7 +38,9 @@ async fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    let has_battery = battery_monitor::detect(battery::is_present).await;
+    let has_battery = background_read::ask("look for a battery", battery::is_present)
+        .await
+        .unwrap_or(false);
 
     // The machine is enumerated once. Everything downstream indexes readings
     // against this snapshot, so it must not be rebuilt while the engine runs.

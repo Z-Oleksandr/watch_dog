@@ -96,7 +96,7 @@ src/
 ├── processes/           ← Process list on request: reading, ranking, and the sampler that runs only while it is shown
 ├── temperatures.rs      ← Sensor discovery, filtering and reading
 ├── battery.rs           ← Internal battery: presence, charge, external power (blocking)
-├── battery_monitor.rs   ← Background battery reads on their own thread, with a time limit
+├── background_read.rs   ← Calls that may never return, on a thread of their own with a time limit
 ├── net_interfaces.rs    ← Which interfaces the network totals are made of
 ├── disk_temps/          ← Drive temperatures and per-drive thresholds: Linux hwmon via sysfs discovery, macOS internal SSD sensor
 ├── helpers.rs           ← Small pure helpers (disk filtering)
@@ -252,7 +252,7 @@ let sampled = tokio::task::spawn_blocking(move || {
 **Rules:**
 
 1. All `sysinfo` refreshes, `WalkDir` scans, `which` lookups and `std::fs` calls run in `spawn_blocking` (or use `tokio::fs`).
-2. A platform call that may never return (the battery library) runs on a plain thread with a time limit, as in `battery_monitor`. The runtime waits for `spawn_blocking` tasks on exit, so there it would keep the engine from stopping.
+2. A platform call that may never return (the battery library) runs on a plain thread with a time limit, through `background_read`. The runtime waits for `spawn_blocking` tasks on exit, so there it would keep the engine from stopping.
 3. Never `std::thread::sleep` — use `tokio::time::sleep` / `interval`.
 4. Never hold a `std::sync::Mutex` guard across `.await`. Use `tokio::sync::Mutex` when a lock must span an await, and keep every critical section as short as possible — copy what you need out and drop the guard.
 5. Any lock that is held across I/O (the `ConnectionSink` write lock) must have both the acquisition and the I/O bounded by a timeout.
