@@ -49,6 +49,10 @@ struct TestEngine {
 
 impl TestEngine {
     async fn start() -> Self {
+        Self::start_with(false).await
+    }
+
+    async fn start_with(has_process_gpu: bool) -> Self {
         let docker = DockerMonitor::unavailable();
         let (stats, _) = broadcast::channel(config::BROADCAST_CAPACITY);
         let shutdown = CancellationToken::new();
@@ -60,6 +64,8 @@ impl TestEngine {
                 temp_registry: init_temp_sensors(&Components::new()),
                 disk_temp_registry: DiskTempRegistry::unavailable(),
                 has_battery: false,
+                gpu_count: usize::from(has_process_gpu),
+                has_process_gpu,
                 system_data_json: Arc::from(r#"{"data_type":0}"#),
             }),
             info_template: Arc::new(SystemInfoTemplate::probe(docker.version())),
@@ -362,12 +368,24 @@ async fn a_closed_connection_ends_its_process_subscription() {
 
 #[tokio::test]
 async fn an_unknown_process_order_is_ignored() {
-    let engine = TestEngine::start().await;
+    let engine = TestEngine::start_with(true).await;
     let mut client = engine.connect().await;
-    request(&mut client, "start_process_list", 2).await;
+    request(&mut client, "start_process_list", 3).await;
     request(&mut client, "get_containers", 0).await;
     assert_eq!(next_data_type(&mut client).await, 5);
     assert!(!engine.processes.has_subscribers());
+}
+
+#[tokio::test]
+async fn a_process_list_by_gpu_needs_readable_processes() {
+    for has_process_gpu in [false, true] {
+        let engine = TestEngine::start_with(has_process_gpu).await;
+        let mut client = engine.connect().await;
+        request(&mut client, "start_process_list", 2).await;
+        request(&mut client, "get_containers", 0).await;
+        assert_eq!(next_data_type(&mut client).await, 5);
+        engine.wait_for_process_subscription(has_process_gpu).await;
+    }
 }
 
 #[tokio::test]

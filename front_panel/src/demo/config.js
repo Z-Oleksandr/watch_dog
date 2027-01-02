@@ -111,6 +111,13 @@ export const NETWORK = Object.freeze({
     burstFloor: 0.6,
 });
 
+/** Its load follows what the simulated processes use. */
+export const GPU = Object.freeze({
+    name: "AMD Radeon RX 7600",
+    response: 0.3,
+    jitter: 0.25,
+});
+
 /** Historical recordings available before the visitor records anything. */
 export const SEEDED_RECORDINGS = Object.freeze([
     Object.freeze({ daysAgo: 6, hours: 2 }),
@@ -132,21 +139,23 @@ export const IDLE_PROCESSES = 214;
 
 export const PROCESS_DRIFT = Object.freeze({
     cpuJitter: 0.15,
+    gpuJitter: 0.15,
     ramJitter: 0.01,
     burstChance: 0.005,
     burstCpu: Object.freeze({ min: 40, max: 180 }),
 });
 
 /**
- * Invented processes as `[name, CPU % of one core, RAM in MB]`. Kernel threads
- * have no memory of their own, which the engine reports as unknown.
+ * Invented processes as `[name, CPU % of one core, RAM in MB, GPU %]`; most use
+ * no GPU and leave it out. Kernel threads have no memory of their own, which the
+ * engine reports as unknown.
  */
 export const PROCESSES = Object.freeze([
-    ["media-transcoder-worker-with-a-rather-long-name", 212, 1216],
+    ["media-transcoder-worker-with-a-rather-long-name", 212, 1216, 34],
     ["postgres", 46, 2870],
     ["virtual-machine-monitor", 31, 4914],
-    ["photo-indexer", 24, 1630],
-    ["search-node", 17, 3388],
+    ["photo-indexer", 24, 1630, 6],
+    ["search-node", 17, 3388, 3],
     ["blog-server", 12, 733],
     ["container-runtime", 9.5, 412],
     ["reverse-proxy", 7.2, 96],

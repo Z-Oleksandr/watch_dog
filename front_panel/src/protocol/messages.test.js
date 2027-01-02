@@ -60,6 +60,36 @@ describe("parseFrame", () => {
     });
 });
 
+describe("GPU fields", () => {
+    it.each([undefined, [], [{ name: "Apple M1 Max" }, { name: null }]])(
+        "accepts_the_gpus_%j",
+        (gpus) => {
+            expect(validateFrame({ ...topology, gpus }).ok).toBe(true);
+        }
+    );
+
+    it.each([null, {}, ["Apple M1 Max"], [{}], [{ name: 7 }]])("rejects_the_gpus_%j", (gpus) => {
+        expect(validateFrame({ ...topology, gpus })).toMatchObject({ reason: "gpus" });
+    });
+
+    it("knows_whether_processes_have_a_gpu_use", () => {
+        expect(validateFrame({ ...topology, has_process_gpu: true }).ok).toBe(true);
+        expect(validateFrame({ ...topology, has_process_gpu: 1 })).toMatchObject({
+            reason: "has_process_gpu",
+        });
+    });
+
+    it.each([undefined, [], [41.7], [null, 0]])("accepts_the_loads_%j", (usage) => {
+        expect(validateFrame({ ...stats, gpu_usage: usage }).ok).toBe(true);
+    });
+
+    it.each([null, 41.7, ["41"]])("rejects_the_loads_%j", (usage) => {
+        expect(validateFrame({ ...stats, gpu_usage: usage })).toMatchObject({
+            reason: "gpu_usage",
+        });
+    });
+});
+
 const battery = { percent: 80, external_power: true, charging: false };
 
 describe("battery fields", () => {
@@ -207,14 +237,18 @@ describe("validateFrame", () => {
         const withProcess = (change) => ({ ...frame, processes: [{ ...process, ...change }] });
         expect(validateFrame(frame).ok).toBe(true);
         expect(validateFrame(withProcess({ cpu: null, ram: null, run_time: null })).ok).toBe(true);
+        expect(validateFrame({ ...frame, order: "gpu" }).ok).toBe(true);
         expect(validateFrame({ ...frame, order: "pid" })).toMatchObject({ reason: "order" });
         expect(validateFrame({ ...frame, total: -1 })).toMatchObject({ reason: "total" });
         expect(validateFrame({ ...frame, unreadable: null })).toMatchObject({
             reason: "unreadable",
         });
         expect(validateFrame({ ...frame, processes: {} })).toMatchObject({ reason: "processes" });
-        for (const change of [{ name: 5 }, { pid: 1.5 }, { cpu: "1" }, { ram: -1 }]) {
+        for (const change of [{ name: 5 }, { pid: 1.5 }, { cpu: "1" }, { ram: -1 }, { gpu: -1 }]) {
             expect(validateFrame(withProcess(change))).toMatchObject({ reason: "processes" });
+        }
+        for (const gpu of [0, 61.3, null]) {
+            expect(validateFrame(withProcess({ gpu })).ok).toBe(true);
         }
         expect(validateFrame(withProcess({ run_time: undefined }))).toMatchObject({
             reason: "processes",

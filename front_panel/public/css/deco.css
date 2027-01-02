@@ -112,14 +112,62 @@ body {
 }
 
 .section {
-    padding: 12px 10px;
+    --section-space: 12px;
+    --section-edge: 10px;
+    padding: var(--section-space) var(--section-edge);
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: var(--section-space);
+    scroll-padding-block: 24px;
     overflow-y: auto;
     overflow-x: hidden;
-    scrollbar-width: thin;
-    scrollbar-color: var(--brass-dark) transparent;
+    scrollbar-width: none;
+}
+
+/* Safari before 18.2 does not know scrollbar-width. */
+.section::-webkit-scrollbar {
+    display: none;
+}
+
+/*
+ * Lies over the lower edge of a side column while there is more below it, in place
+ * of a scrollbar. It has no height and takes back the gap before it, so the column
+ * keeps its length. The offsets reach over the column's padding.
+ */
+.more-below {
+    position: sticky;
+    bottom: calc(-1 * var(--section-space));
+    z-index: 1;
+    flex: none;
+    height: 0;
+    margin-top: calc(-1 * var(--section-space));
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.25s ease;
+}
+
+.more-below--visible {
+    opacity: 1;
+}
+
+.more-below::before {
+    content: "";
+    position: absolute;
+    inset: auto calc(-1 * var(--section-edge)) 0;
+    height: 20px;
+    background: linear-gradient(transparent, var(--charcoal) 80%);
+}
+
+.more-below::after {
+    content: "";
+    position: absolute;
+    bottom: 3px;
+    left: calc(50% - 4px);
+    width: 7px;
+    height: 7px;
+    border: solid var(--brass-light);
+    border-width: 0 2px 2px 0;
+    transform: rotate(45deg);
 }
 
 .col-center {
@@ -525,6 +573,10 @@ body {
         min-width: 0;
     }
 
+    .more-below {
+        display: none;
+    }
+
     .deco-cluster {
         --summary-size: min(100%, 22vh);
     }
@@ -542,6 +594,10 @@ body {
         height: auto;
         gap: 16px;
         padding: 10px;
+    }
+
+    .more-below {
+        display: none;
     }
 
     .vitals-row {

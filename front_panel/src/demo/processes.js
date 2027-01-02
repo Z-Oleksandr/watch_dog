@@ -48,10 +48,20 @@ export class ProcessListStream {
         this.#random = random;
         this.#emit = emit;
         let pid = FIRST_PID;
-        this.#processes = PROCESSES.map(([name, usualCpu, usualRam]) => {
+        this.#processes = PROCESSES.map(([name, usualCpu, usualRam, usualGpu = 0]) => {
             pid += random.int(1, MAX_PID_STEP);
             const run_time = random.int(0, MAX_RUN_TIME_S);
-            return { pid, name, usualCpu, usualRam, cpu: usualCpu, ram: usualRam, run_time };
+            return {
+                pid,
+                name,
+                usualCpu,
+                usualRam,
+                usualGpu,
+                cpu: usualCpu,
+                ram: usualRam,
+                gpu: usualGpu,
+                run_time,
+            };
         });
     }
 
@@ -91,6 +101,7 @@ export class ProcessListStream {
         for (const process of this.#processes) {
             process.cpu = this.#nextCpu(process.usualCpu);
             process.ram = this.#nextRam(process.usualRam);
+            process.gpu = this.#nextGpu(process.usualGpu);
             process.run_time += seconds;
         }
     }
@@ -110,6 +121,11 @@ export class ProcessListStream {
         return Math.round(usual * this.#random.between(1 - ramJitter, 1 + ramJitter));
     }
 
+    #nextGpu(usual) {
+        const { gpuJitter } = PROCESS_DRIFT;
+        return Math.round(usual * this.#random.between(1 - gpuJitter, 1 + gpuJitter) * 10) / 10;
+    }
+
     #send() {
         this.#hasSent = true;
         this.#emit({
@@ -118,11 +134,12 @@ export class ProcessListStream {
             total: this.#processes.length + IDLE_PROCESSES,
             unreadable: 0,
             processes: heaviest(this.#processes, this.#order).map(
-                ({ pid, name, cpu, ram, run_time }) => ({
+                ({ pid, name, cpu, ram, gpu, run_time }) => ({
                     pid,
                     name,
                     cpu,
                     ram,
+                    gpu,
                     run_time: Math.floor(run_time),
                 })
             ),

@@ -4,7 +4,6 @@ import { formatRunTime } from "../../util/format.js";
 const MAX_ROWS = 40;
 const UNKNOWN = "–";
 const SHOWN_CLASS = "display_2--processes";
-const WAITING_TEXT = "Reading processes… 100 % CPU = one core";
 
 const ONE_DECIMAL = new Intl.NumberFormat("en-US", {
     minimumFractionDigits: 1,
@@ -14,7 +13,10 @@ const WHOLE = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 
 const orUnknown = (value, format) => (value === null ? UNKNOWN : format(value));
 
-/** `order` names the sort order of the frames that a column belongs to. */
+/**
+ * `order` names the sort order of the frames that a column belongs to. A column
+ * that `needsGpu` is only shown for an engine that reads the GPU of processes.
+ */
 const COLUMNS = Object.freeze([
     { key: "name", title: "Processes", text: (p) => p.name },
     {
@@ -23,6 +25,14 @@ const COLUMNS = Object.freeze([
         hint: "100 % = one core",
         order: PROCESS_ORDER.CPU,
         text: (p) => orUnknown(p.cpu, (v) => ONE_DECIMAL.format(v)),
+    },
+    {
+        key: "gpu",
+        title: "GPU %",
+        hint: "100 % = one GPU",
+        order: PROCESS_ORDER.GPU,
+        needsGpu: true,
+        text: (p) => orUnknown(p.gpu ?? null, (v) => ONE_DECIMAL.format(v)),
     },
     {
         key: "ram",
@@ -91,7 +101,6 @@ export class ProcessTable {
         table.append(head, body);
 
         this.#waiting = createElement("p", "process-list__waiting");
-        this.#waiting.textContent = WAITING_TEXT;
 
         this.#scroller = createElement("div", "process-list");
         this.#scroller.style.setProperty("--teleprinter-font-size", fontSize);
@@ -111,13 +120,21 @@ export class ProcessTable {
         return this.#isShown;
     }
 
-    /** Opens the table without rows, until the first list arrives. */
-    open(order) {
+    /**
+     * Opens the table without rows, until the first list arrives.
+     * @param {string} order
+     * @param {{ hasGpu?: boolean }} [options]  Whether to show what uses the GPU.
+     */
+    open(order, { hasGpu = false } = {}) {
         this.#isShown = true;
         this.#root.setAttribute("aria-live", "off");
         this.#root.classList.add(SHOWN_CLASS);
         this.#scroller.hidden = false;
         this.#waiting.hidden = false;
+        this.#waiting.textContent = `Reading processes… 100 % = one core${
+            hasGpu ? " or one GPU" : ""
+        }`;
+        this.#showGpuColumn(hasGpu);
         this.#showTotal("", 0);
         this.#rows.forEach(({ element }) => {
             element.hidden = true;
@@ -164,6 +181,16 @@ export class ProcessTable {
     /** Tells screen readers about the list, whose refreshes stay silent. */
     announce(text) {
         this.#status.textContent = text;
+    }
+
+    #showGpuColumn(isShown) {
+        this.#scroller.classList.toggle("process-list--gpu", isShown);
+        COLUMNS.forEach(({ needsGpu = false }, i) => {
+            const cells = [this.#headers[i], ...this.#rows.map((row) => row.cells[i])];
+            cells.forEach((cell) => {
+                cell.hidden = needsGpu && !isShown;
+            });
+        });
     }
 
     /** Says how many processes may be heavier than the ones at the top. */

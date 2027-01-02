@@ -8,7 +8,7 @@ use crate::config;
 ///
 /// Each order is ranked from the complete list: the heaviest by RAM are often
 /// not among the heaviest by CPU. Unknown values come last, and ties are
-/// resolved by the other value and the PID so that equal rows keep their place
+/// resolved by another value and the PID so that equal rows keep their place
 /// from one frame to the next.
 pub fn heaviest(samples: &[ProcessSample], order: ProcessOrder) -> Vec<&ProcessSample> {
     let mut ranked: Vec<&ProcessSample> = samples.iter().collect();
@@ -16,6 +16,7 @@ pub fn heaviest(samples: &[ProcessSample], order: ProcessOrder) -> Vec<&ProcessS
         let by_value = match order {
             ProcessOrder::Cpu => by_cpu(a, b).then_with(|| by_ram(a, b)),
             ProcessOrder::Ram => by_ram(a, b).then_with(|| by_cpu(a, b)),
+            ProcessOrder::Gpu => by_gpu(a, b).then_with(|| by_cpu(a, b)),
         };
         by_value.then_with(|| a.pid.cmp(&b.pid))
     });
@@ -29,6 +30,10 @@ fn by_cpu(a: &ProcessSample, b: &ProcessSample) -> Ordering {
 
 fn by_ram(a: &ProcessSample, b: &ProcessSample) -> Ordering {
     descending(a.ram, b.ram, u64::cmp)
+}
+
+fn by_gpu(a: &ProcessSample, b: &ProcessSample) -> Ordering {
+    descending(a.gpu.flatten(), b.gpu.flatten(), f32::total_cmp)
 }
 
 fn descending<T>(a: Option<T>, b: Option<T>, compare: fn(&T, &T) -> Ordering) -> Ordering {
@@ -57,6 +62,22 @@ mod tests {
         samples.push(sample(99, Some(0.0), Some(9000)));
         assert!(!pids(&samples, ProcessOrder::Cpu).contains(&99));
         assert_eq!(pids(&samples, ProcessOrder::Ram).first(), Some(&99));
+    }
+
+    #[test]
+    fn the_top_by_gpu_includes_a_process_missing_from_the_others() {
+        let mut samples: Vec<ProcessSample> = (1..=50)
+            .map(|pid| ProcessSample {
+                gpu: Some(Some(0.0)),
+                ..sample(pid, Some(10.0), Some(10))
+            })
+            .collect();
+        samples.push(ProcessSample {
+            gpu: Some(Some(3.5)),
+            ..sample(99, Some(0.0), Some(1))
+        });
+        assert!(!pids(&samples, ProcessOrder::Cpu).contains(&99));
+        assert_eq!(pids(&samples, ProcessOrder::Gpu).first(), Some(&99));
     }
 
     #[test]

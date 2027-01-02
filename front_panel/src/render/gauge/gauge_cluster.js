@@ -118,6 +118,12 @@ export class GaugeCluster {
         this.#setExpanded(!this.expanded);
     }
 
+    /**
+     * Shows one value per member. A member with null has no reading; the summary
+     * leaves it out and has none itself when nobody has.
+     * @param {Array<number | null>} values
+     * @param {number} [summaryValue]  Replaces the summary's own calculation.
+     */
     setValues(values, summaryValue) {
         this.values = values;
         if (this.memberGauges.length > 1) {
@@ -153,7 +159,8 @@ export class GaugeCluster {
         if (values.length === 0) return 0;
         if (this.memberGauges.length <= 1) return values[0];
         if (this.aggregate === "max") {
-            return Math.max(...values);
+            const known = values.filter((value) => value !== null);
+            return known.length > 0 ? Math.max(...known) : null;
         }
         if (this.aggregate === "sum-ratio") {
             const used = values.reduce((a, b) => a + b, 0);

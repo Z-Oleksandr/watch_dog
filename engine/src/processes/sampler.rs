@@ -7,9 +7,11 @@ use tokio::time::{interval, sleep, MissedTickBehavior};
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
+use super::gpu_reads::GpuReads;
 use super::reader::{ReadProcesses, SystemReader};
 use super::{ProcessFeed, ProcessFrames, ProcessSample};
 use crate::config;
+use crate::gpu::ProcessReader;
 
 /// Why a round of reads ended before its subscribers left.
 #[derive(Debug)]
@@ -33,14 +35,19 @@ impl fmt::Display for ReadError {
 ///
 /// Walking the process table is the most expensive read the engine does, so it
 /// happens only while somebody is subscribed to the returned feed.
-pub fn spawn(tracker: &TaskTracker, shutdown: CancellationToken) -> Arc<ProcessFeed> {
+pub fn spawn(
+    gpu: Option<ProcessReader>,
+    tracker: &TaskTracker,
+    shutdown: CancellationToken,
+) -> Arc<ProcessFeed> {
     keep_no_process_files_open();
+    let gpu = gpu.map(GpuReads::new);
     let feed = Arc::new(ProcessFeed::new());
     let sampled = Arc::clone(&feed);
     tracker.spawn(async move {
         tokio::select! {
             _ = shutdown.cancelled() => info!("Process sampler stopping"),
-            _ = run(&sampled, SystemReader::new) => {}
+            _ = run(&sampled, || SystemReader::new(gpu.clone())) => {}
         }
     });
     feed

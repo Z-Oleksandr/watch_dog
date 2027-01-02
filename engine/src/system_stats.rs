@@ -41,6 +41,10 @@ pub struct SystemStats {
     /// the last read failed. Omitted on a machine without one.
     #[serde(skip_serializing_if = "Option::is_none")]
     battery: Option<Option<BatteryStatus>>,
+    /// Load per GPU in percent, positional with `gpus`; `null` while there is no
+    /// reading. Omitted on a machine without a GPU.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub gpu_usage: Vec<Option<f32>>,
 }
 
 /// Refreshes only what the payload actually contains.
@@ -48,6 +52,9 @@ pub struct SystemStats {
 /// Deliberately avoids `System::refresh_all()`: that also walks every process
 /// and thread on the machine collecting command lines, environments and I/O
 /// counters, none of which appear in `SystemStats`.
+///
+/// `gpu_usage` stays empty: the caller reads it elsewhere, because that call may
+/// hang.
 ///
 /// This performs synchronous sysfs and procfs reads and must be called from a
 /// blocking context, never directly on a runtime worker.
@@ -115,6 +122,7 @@ pub fn collect(
         temperatures,
         disks_temperatures,
         battery,
+        gpu_usage: Vec::new(),
     }
 }
 
@@ -171,7 +179,7 @@ mod tests {
         assert_eq!(restart_interval(&mut Instant::now()), 1);
     }
 
-    fn json_with(battery: Option<Option<BatteryStatus>>) -> String {
+    fn json_with(battery: Option<Option<BatteryStatus>>, gpu_usage: Vec<Option<f32>>) -> String {
         let stats = SystemStats {
             data_type: 1,
             cpu_usage: Vec::new(),
@@ -185,18 +193,29 @@ mod tests {
             temperatures: Vec::new(),
             disks_temperatures: Vec::new(),
             battery,
+            gpu_usage,
         };
         serde_json::to_string(&stats).expect("stats serialize")
     }
 
     #[test]
     fn a_machine_without_a_battery_sends_no_battery_field() {
-        assert!(!json_with(None).contains("battery"));
+        assert!(!json_with(None, Vec::new()).contains("battery"));
     }
 
     #[test]
     fn a_failed_battery_read_is_sent_as_null() {
-        assert!(json_with(Some(None)).ends_with(r#""battery":null}"#));
+        assert!(json_with(Some(None), Vec::new()).ends_with(r#""battery":null}"#));
+    }
+
+    #[test]
+    fn a_machine_without_a_gpu_sends_no_gpu_field() {
+        assert!(!json_with(None, Vec::new()).contains("gpu"));
+    }
+
+    #[test]
+    fn a_gpu_without_a_reading_is_sent_as_null_in_its_place() {
+        assert!(json_with(None, vec![None, Some(41.7)]).ends_with(r#""gpu_usage":[null,41.7]}"#));
     }
 
     #[test]
@@ -206,7 +225,7 @@ mod tests {
             external_power: true,
             charging: false,
         };
-        assert!(json_with(Some(Some(status)))
+        assert!(json_with(Some(Some(status)), Vec::new())
             .ends_with(r#""battery":{"percent":80.0,"external_power":true,"charging":false}}"#));
     }
 }

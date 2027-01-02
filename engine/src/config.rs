@@ -28,9 +28,36 @@ pub const DISK_TEMP_INTERVAL: Duration = Duration::from_secs(30);
 /// pulling the charger should show on the panel without a long wait.
 pub const BATTERY_INTERVAL: Duration = Duration::from_secs(10);
 
-/// How long a battery call may take, normally about a millisecond, before the
-/// panel shows that there is no reading. At startup it means no battery.
-pub const BATTERY_READ_LIMIT: Duration = Duration::from_secs(5);
+/// How long a battery or GPU call may take, normally about a millisecond, before
+/// the panel shows that there is no reading. At startup it means that there is none.
+pub const PLATFORM_READ_LIMIT: Duration = Duration::from_secs(5);
+
+/// Age from which the busy times of the previous read are no longer compared
+/// with the present ones, so that the time without a client never counts.
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+pub const GPU_BASELINE_LIMIT: Duration = Duration::from_secs(10);
+
+/// Readings of 0 % in a row after which a GPU that may fall asleep is left alone
+/// for a while. One or two also occur in the gaps of a running job.
+#[cfg(any(target_os = "linux", all(unix, test)))]
+pub const GPU_IDLE_READINGS_BEFORE_REST: u32 = 5;
+
+/// Added to the time a GPU waits before it falls asleep, so that it has done so
+/// before it is looked at again.
+#[cfg(any(target_os = "linux", all(unix, test)))]
+pub const GPU_REST_MARGIN: Duration = Duration::from_secs(2);
+
+/// Process lists from one search of all open files for GPU files to the next.
+/// On Linux a search takes 15 ms of CPU time with 400 processes that have 13,000
+/// files open. In between only new processes and the files already found are
+/// read, so a program that turns to the GPU late appears after 15 s at most.
+#[cfg(any(target_os = "linux", all(unix, test)))]
+pub const GPU_FILE_SEARCH_EVERY_N_READS: u32 = 5;
+
+/// What the first GPU reading after a pause is measured over, so that a client
+/// does not wait for a second read.
+#[cfg(target_os = "macos")]
+pub const GPU_FIRST_INTERVAL: Duration = Duration::from_millis(250);
 
 /// Warning threshold for spinning disks, in °C. HDD datasheets rate operation
 /// up to 55-60 °C and failure rates rise well before that, so the drive's own

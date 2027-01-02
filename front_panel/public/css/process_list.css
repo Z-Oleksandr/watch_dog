@@ -106,6 +106,7 @@
 .process-list tbody .process-list__name,
 .process-list thead [aria-sort],
 .process-list[data-order="cpu"] .process-list__cpu,
+.process-list[data-order="gpu"] .process-list__gpu,
 .process-list[data-order="ram"] .process-list__ram {
     color: var(--phosphor);
 }
@@ -122,6 +123,7 @@
 
 /* Each as wide as its longest text: 1,600.0, the sorted RAM header, 99d 23h and a PID of 7 digits. */
 .process-list__cpu,
+.process-list__gpu,
 .process-list__run-time,
 .process-list__pid {
     width: calc(7.5ch + 2 * var(--process-cell-padding));
@@ -163,6 +165,13 @@
 /* The number of hidden processes matters more than the word. */
 @container (max-width: 510px) {
     .process-list--incomplete .process-list__title {
+        display: none;
+    }
+}
+
+/* A fourth column on a phone leaves less room, and the number of hidden ones comes first. */
+@container (max-width: 400px) {
+    .process-list--gpu.process-list--incomplete .process-list__total {
         display: none;
     }
 }

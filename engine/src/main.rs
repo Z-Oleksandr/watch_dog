@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -8,11 +10,12 @@ use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
+mod background_read;
 mod battery;
-mod battery_monitor;
 mod config;
 mod disk_temps;
 mod docker_mon;
+mod gpu;
 mod helpers;
 mod logfiles;
 mod logging;
@@ -38,13 +41,25 @@ async fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    let has_battery = battery_monitor::detect(battery::is_present).await;
+    let has_battery = background_read::ask("look for a battery", battery::is_present)
+        .await
+        .unwrap_or(false);
+
+    let gpu = background_read::ask("look for a GPU", gpu::detect)
+        .await
+        .unwrap_or_default();
+
+    let (gpus, has_process_gpu) = (gpu.gpus, gpu.processes.is_some());
 
     // The machine is enumerated once. Everything downstream indexes readings
     // against this snapshot, so it must not be rebuilt while the engine runs.
     // Probing reads sysfs and procfs (and queries every drive's sensor), so
     // it runs on the blocking pool like every other hardware read.
-    let probed = match tokio::task::spawn_blocking(move || topology::probe(has_battery)).await {
+    let probed = match tokio::task::spawn_blocking(move || {
+        topology::probe(has_battery, gpus, has_process_gpu)
+    })
+    .await
+    {
         Ok(probed) => probed,
         Err(e) => {
             error!("The topology probe task failed: {}", e);
@@ -66,9 +81,15 @@ async fn main() -> ExitCode {
     let shutdown = CancellationToken::new();
     let tracker = TaskTracker::new();
 
-    let stats = sampler::spawn(Arc::clone(&topology), handles, &tracker, shutdown.clone());
+    let stats = sampler::spawn(
+        Arc::clone(&topology),
+        handles,
+        gpu.loads,
+        &tracker,
+        shutdown.clone(),
+    );
 
-    let processes = processes::sampler::spawn(&tracker, shutdown.clone());
+    let processes = processes::sampler::spawn(gpu.processes, &tracker, shutdown.clone());
 
     let addr = config::bind_addr();
     let listener = match TcpListener::bind(&addr).await {

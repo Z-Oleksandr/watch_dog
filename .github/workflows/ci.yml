@@ -41,16 +41,16 @@ jobs:
         run: rustup toolchain install
 
       - name: Format check
-        run: cargo fmt --check
+        run: cargo fmt --all --check
 
       - name: Clippy
-        run: cargo clippy --locked --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
       - name: Build
-        run: cargo build --locked
+        run: cargo build --locked --workspace
 
       - name: Test
-        run: cargo test --locked
+        run: cargo test --locked --workspace
 
       # Pull requests only read the cache, so they cannot evict or replace main's.
       - name: Save cargo cache
@@ -64,6 +64,7 @@ jobs:
           key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
   # Releases ship Windows and macOS binaries, which have platform-specific dependencies.
+  # macOS also has code of its own that no other job compiles, so it is linted and tested there.
   engine-check:
     strategy:
       fail-fast: false
@@ -91,7 +92,16 @@ jobs:
           echo "SDKROOT=$sdk" >> "$GITHUB_ENV"
 
       - name: Check
-        run: cargo check --locked --all-targets
+        if: runner.os != 'macOS'
+        run: cargo check --locked --workspace --all-targets
+
+      - name: Clippy
+        if: runner.os == 'macOS'
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Test
+        if: runner.os == 'macOS'
+        run: cargo test --locked --workspace
 
   frontend:
     runs-on: ubuntu-latest

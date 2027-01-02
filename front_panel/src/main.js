@@ -12,6 +12,7 @@ import { ProcessTable } from "./ui/display/process_table.js";
 import { attachDisplayScroll } from "./ui/display/scroll.js";
 import { InfoDisplay } from "./ui/panel/info_display.js";
 import { Panel } from "./ui/panel/panel.js";
+import { attachScrollHint } from "./ui/panel/scroll_hint.js";
 import { PortalManager } from "./ui/portals/portal_manager.js";
 import { isMobile, prefersReducedMotion } from "./util/device.js";
 import { log } from "./util/logger.js";
@@ -75,12 +76,14 @@ async function main() {
     const panel = new Panel({
         cpu: requireElement("#cpu-cluster"),
         temp: requireElement("#temp-cluster"),
+        gpu: requireElement("#gpu-cluster"),
         storage: requireElement("#storage-cluster"),
         ram: requireElement("#ram-gauge"),
         netDown: requireElement("#net-down-gauge"),
         netUp: requireElement("#net-up-gauge"),
         battery: requireElement("#battery-gauge"),
     });
+    [".col-left", ".col-right"].forEach((column) => attachScrollHint(requireElement(column)));
 
     const controlsRoot = requireElement(".control2");
     const controlsLoading = createControls(controlsRoot, display);

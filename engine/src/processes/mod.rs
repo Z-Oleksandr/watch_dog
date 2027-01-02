@@ -3,6 +3,7 @@ use std::sync::Arc;
 use serde::Serialize;
 use tokio::sync::{watch, Notify};
 
+mod gpu_reads;
 mod memory;
 mod names;
 pub mod ranking;
@@ -15,6 +16,8 @@ pub mod sampler;
 pub enum ProcessOrder {
     Cpu,
     Ram,
+    /// Only offered where the GPU use of processes can be read.
+    Gpu,
 }
 
 impl ProcessOrder {
@@ -23,6 +26,7 @@ impl ProcessOrder {
         match message {
             0 => Some(Self::Cpu),
             1 => Some(Self::Ram),
+            2 => Some(Self::Gpu),
             _ => None,
         }
     }
@@ -41,6 +45,13 @@ pub struct ProcessSample {
     pub cpu: Option<f32>,
     /// MB (10⁶ bytes), see `memory::used_bytes` for what is counted.
     pub ram: Option<u64>,
+    /// Percent of one GPU's time, so a process using two full GPUs shows 200.
+    /// Left out where it cannot be read for any process.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gpu: Option<Option<f32>>,
+    /// Whether `gpu` is missing because the engine has no right to read it.
+    #[serde(skip)]
+    pub is_gpu_hidden: bool,
     /// Seconds since the process started.
     pub run_time: Option<u64>,
 }
@@ -48,13 +59,14 @@ pub struct ProcessSample {
 impl ProcessSample {
     /// Whether the engine has no right to read the value this order ranks by.
     /// Without that right the start time is missing too, which tells it apart
-    /// from a value that is not there yet or does not exist.
+    /// from a value that is not there yet or does not exist. For GPU use the
+    /// start time says nothing, since other rights apply.
     fn is_unreadable(&self, order: ProcessOrder) -> bool {
-        let is_value_missing = match order {
-            ProcessOrder::Cpu => self.cpu.is_none(),
-            ProcessOrder::Ram => self.ram.is_none(),
-        };
-        self.run_time.is_none() && is_value_missing
+        match order {
+            ProcessOrder::Cpu => self.run_time.is_none() && self.cpu.is_none(),
+            ProcessOrder::Ram => self.run_time.is_none() && self.ram.is_none(),
+            ProcessOrder::Gpu => self.is_gpu_hidden,
+        }
     }
 }
 
@@ -81,20 +93,27 @@ struct ProcessList<'a> {
 pub struct ProcessFrames {
     by_cpu: Arc<str>,
     by_ram: Arc<str>,
+    by_gpu: Option<Arc<str>>,
 }
 
 impl ProcessFrames {
     pub fn build(samples: &[ProcessSample]) -> Result<Self, serde_json::Error> {
+        let has_gpu = samples.iter().any(|sample| sample.gpu.is_some());
         Ok(Self {
             by_cpu: serialize(samples, ProcessOrder::Cpu)?,
             by_ram: serialize(samples, ProcessOrder::Ram)?,
+            by_gpu: has_gpu
+                .then(|| serialize(samples, ProcessOrder::Gpu))
+                .transpose()?,
         })
     }
 
+    /// The list by GPU falls back to the one by CPU where GPU use is not read.
     pub fn in_order(&self, order: ProcessOrder) -> Arc<str> {
         match order {
             ProcessOrder::Cpu => Arc::clone(&self.by_cpu),
             ProcessOrder::Ram => Arc::clone(&self.by_ram),
+            ProcessOrder::Gpu => Arc::clone(self.by_gpu.as_ref().unwrap_or(&self.by_cpu)),
         }
     }
 }
@@ -163,98 +182,4 @@ impl ProcessFeed {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
-    use serde_json::{json, Value};
-
-    use super::*;
-
-    pub fn sample(pid: u32, cpu: Option<f32>, ram: Option<u64>) -> ProcessSample {
-        ProcessSample {
-            pid,
-            name: format!("process-{pid}"),
-            cpu,
-            ram,
-            run_time: Some(60),
-        }
-    }
-
-    fn parsed(frames: &ProcessFrames, order: ProcessOrder) -> Value {
-        serde_json::from_str(&frames.in_order(order)).expect("the frame is JSON")
-    }
-
-    #[test]
-    fn a_frame_carries_the_documented_fields() {
-        let frames = ProcessFrames::build(&[sample(7, Some(412.6), Some(5742))])
-            .expect("the samples serialize");
-        assert_eq!(
-            parsed(&frames, ProcessOrder::Cpu),
-            json!({
-                "data_type": 6,
-                "order": "cpu",
-                "total": 1,
-                "unreadable": 0,
-                "processes": [
-                    { "pid": 7, "name": "process-7", "cpu": 412.6, "ram": 5742, "run_time": 60 }
-                ],
-            })
-        );
-    }
-
-    #[test]
-    fn unknown_values_are_sent_as_null() {
-        let mut unreadable = sample(7, None, None);
-        unreadable.run_time = None;
-        let frames = ProcessFrames::build(&[unreadable]).expect("the samples serialize");
-        let row = &parsed(&frames, ProcessOrder::Ram)["processes"][0];
-        assert_eq!(
-            (&row["cpu"], &row["ram"], &row["run_time"]),
-            (&Value::Null, &Value::Null, &Value::Null)
-        );
-    }
-
-    #[test]
-    fn the_total_counts_processes_beyond_the_listed_rows() {
-        let samples: Vec<ProcessSample> = (1..=100)
-            .map(|pid| sample(pid, Some(1.0), Some(1)))
-            .collect();
-        let frames = ProcessFrames::build(&samples).expect("the samples serialize");
-        assert_eq!(parsed(&frames, ProcessOrder::Cpu)["total"], 100);
-    }
-
-    #[test]
-    fn processes_without_access_are_counted_but_new_ones_are_not() {
-        let without_access = ProcessSample {
-            run_time: None,
-            ..sample(1, None, None)
-        };
-        let new = sample(2, None, Some(1));
-        let kernel_thread = sample(3, Some(0.0), None);
-        let frames = ProcessFrames::build(&[without_access, new, kernel_thread])
-            .expect("the samples serialize");
-        assert_eq!(parsed(&frames, ProcessOrder::Cpu)["unreadable"], 1);
-        assert_eq!(parsed(&frames, ProcessOrder::Ram)["unreadable"], 1);
-    }
-
-    #[test]
-    fn a_process_whose_ram_is_known_without_access_is_missing_by_cpu_only() {
-        let protected = ProcessSample {
-            run_time: None,
-            ..sample(1, None, Some(900))
-        };
-        let frames = ProcessFrames::build(&[protected]).expect("the samples serialize");
-        assert_eq!(parsed(&frames, ProcessOrder::Cpu)["unreadable"], 1);
-        assert_eq!(parsed(&frames, ProcessOrder::Ram)["unreadable"], 0);
-    }
-
-    #[test]
-    fn only_the_two_documented_orders_are_decoded() {
-        let decoded: Vec<Option<ProcessOrder>> = [0, 1, 2, u64::MAX]
-            .into_iter()
-            .map(ProcessOrder::from_message)
-            .collect();
-        assert_eq!(
-            decoded,
-            vec![Some(ProcessOrder::Cpu), Some(ProcessOrder::Ram), None, None]
-        );
-    }
-}
+pub(crate) mod tests;

@@ -2,10 +2,12 @@ use std::collections::{HashMap, HashSet};
 
 use sysinfo::{Process, ProcessRefreshKind, ProcessesToUpdate, System, ThreadKind};
 
+use super::gpu_reads::GpuReads;
 use super::memory::used_bytes;
 use super::names::{clean_name, current_name};
 use super::{ranking, ProcessOrder, ProcessSample};
 use crate::config;
+use crate::gpu::ProcessLoads;
 
 const BYTES_PER_MB: u64 = 1_000_000;
 
@@ -24,6 +26,8 @@ pub trait ReadProcesses: Send + 'static {
 pub struct SystemReader {
     system: System,
     sightings: Sightings,
+    /// `None` where the GPU use of processes cannot be read.
+    gpu: Option<GpuReads>,
 }
 
 /// The processes of the previous read, by PID.
@@ -49,16 +53,23 @@ struct RawProcess {
 }
 
 impl SystemReader {
-    pub fn new() -> Self {
+    pub fn new(gpu: Option<GpuReads>) -> Self {
+        if let Some(gpu) = &gpu {
+            gpu.reset();
+        }
         Self {
             system: System::new(),
             sightings: Sightings::default(),
+            gpu,
         }
     }
 }
 
 impl ReadProcesses for SystemReader {
     fn read(&mut self) -> Vec<ProcessSample> {
+        if let Some(gpu) = &self.gpu {
+            gpu.start();
+        }
         self.system.refresh_processes_specifics(
             ProcessesToUpdate::All,
             true,
@@ -73,8 +84,19 @@ impl ReadProcesses for SystemReader {
             .filter(|process| !is_idle_time(process.pid().as_u32()))
             .map(RawProcess::from);
         let mut samples = self.sightings.count(processes);
+        if let Some(gpu) = &self.gpu {
+            add_gpu_use(&mut samples, gpu.latest().as_ref());
+        }
         update_listed_names(&mut samples, current_name);
         samples
+    }
+}
+
+/// Fills in the GPU column. Without `loads` it is unknown for every process.
+fn add_gpu_use(samples: &mut [ProcessSample], loads: Option<&ProcessLoads>) {
+    for sample in samples {
+        sample.gpu = Some(loads.and_then(|loads| loads.of(sample.pid)));
+        sample.is_gpu_hidden = loads.is_some_and(|loads| loads.hidden.contains(&sample.pid));
     }
 }
 
@@ -114,7 +136,7 @@ fn update_listed_names(
     samples: &mut [ProcessSample],
     current_name: impl Fn(u32) -> Option<String>,
 ) {
-    let listed: HashSet<u32> = [ProcessOrder::Cpu, ProcessOrder::Ram]
+    let listed: HashSet<u32> = [ProcessOrder::Cpu, ProcessOrder::Ram, ProcessOrder::Gpu]
         .into_iter()
         .flat_map(|order| ranking::heaviest(samples, order))
         .map(|sample| sample.pid)
@@ -161,6 +183,8 @@ fn to_sample(raw: RawProcess, reads: u32) -> ProcessSample {
         name: clean_name(&raw.name),
         cpu: has_cpu_reading.then(|| (raw.cpu * 10.0).round() / 10.0),
         ram: (raw.memory != 0).then(|| raw.memory.saturating_add(BYTES_PER_MB / 2) / BYTES_PER_MB),
+        gpu: None,
+        is_gpu_hidden: false,
         run_time: is_readable.then_some(raw.run_time),
     }
 }

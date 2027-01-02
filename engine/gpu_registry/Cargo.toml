@@ -1,0 +1,14 @@
+[package]
+name = "gpu_registry"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Safe, read-only access to what macOS keeps about its GPUs in the I/O Registry"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-foundation = "0.3.2"
+objc2-io-kit = "0.3.2"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+multiple_unsafe_ops_per_block = "deny"
