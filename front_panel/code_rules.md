@@ -909,6 +909,9 @@ What remains, ordered by value:
   line never leaves half a row at the top.
 - `__DEV__` gates the query-string mocks, the `?ws=` endpoint override and the
   `window.__watchdog` hook used by headless checks; none exist in production.
+- The host's CSP blocks `?ws=`, so that parameter only works when another web server
+  serves the page, and the engine must list that server's origin in
+  `WATCH_DOG_ALLOWED_ORIGINS`.
 - `__DEMO__` gates the simulated engine; it is true only in `build:demo`,
   which writes self-contained static output (page, bundle, css, fonts,
   models) to `dist_demo/` for any `publicPath`. Page assets are referenced
