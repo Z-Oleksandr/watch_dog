@@ -515,8 +515,8 @@ mod tests {
         let reads = Arc::new(AtomicU32::new(0));
         let counted = Arc::clone(&reads);
         let mut sampler = start_with_gpus(1, move || {
-            counted.fetch_add(1, Ordering::SeqCst);
-            Ok(vec![Some(50.0)])
+            let reads = counted.fetch_add(1, Ordering::SeqCst) + 1;
+            Ok(vec![Some(reads as f32)])
         });
         next_loads(&mut sampler).await;
         let TestSampler {
@@ -535,6 +535,7 @@ mod tests {
         let mut frames = sender.subscribe();
         let first = frames.recv().await.expect("the sampler keeps running");
         assert_eq!(first.stats.gpu_usage.len(), 1);
+        assert_ne!(first.stats.gpu_usage[0], Some(reads_at_leaving as f32));
         shutdown.cancel();
         task.await.expect("the sampler stops");
     }

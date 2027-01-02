@@ -146,8 +146,32 @@ fn an_awake_card_without_a_readable_load_is_left_out() {
 fn a_sleeping_card_is_found_and_idle_without_being_read() {
     let system = FakeSystem::new().with_card(0, FIRST);
     system.write(FIRST, BUSY_PERCENT, "not to be read");
-    system.write(FIRST, "power/runtime_status", "suspended\n");
-    assert_eq!(system.reader().read(), Ok(vec![Some(0.0)]));
+    for status in ["suspended\n", "suspending\n"] {
+        system.write(FIRST, "power/runtime_status", status);
+        assert_eq!(system.reader().read(), Ok(vec![Some(0.0)]), "{status}");
+    }
+}
+
+#[test]
+fn a_card_is_not_read_while_it_falls_asleep() {
+    let system = FakeSystem::new().with_card(0, FIRST);
+    let mut reader = system.reader();
+    assert_eq!(loads_while(&system, &mut reader, &[35]), vec![35.0]);
+    system.write(FIRST, "power/runtime_status", "suspending\n");
+    assert_eq!(loads_while(&system, &mut reader, &[90]), vec![0.0]);
+}
+
+#[test]
+fn a_card_that_refuses_since_it_has_just_fallen_asleep_did_not_fail() {
+    let system = FakeSystem::new().with_card(0, FIRST);
+    let refuse = |_: &Path| Err(io::Error::from(io::ErrorKind::PermissionDenied));
+    let device = system.device(FIRST);
+    assert!(ask_awake(&device, refuse).is_err());
+    let fall_asleep_and_refuse = |device: &Path| {
+        system.write(FIRST, "power/runtime_status", "suspended\n");
+        refuse(device)
+    };
+    assert_eq!(ask_awake(&device, fall_asleep_and_refuse).ok(), Some(None));
 }
 
 #[test]

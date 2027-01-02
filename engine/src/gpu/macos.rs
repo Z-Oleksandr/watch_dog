@@ -103,13 +103,7 @@ impl LoadReader {
             .map(|shares| total_by_gpu(&shares))
             .unwrap_or_default();
 
-        utilizations
-            .into_iter()
-            .enumerate()
-            .map(|(position, utilization)| {
-                larger(utilization, busy_shares.get(&position).copied()).map(to_load)
-            })
-            .collect()
+        larger_loads(&utilizations, &busy_shares)
     }
 }
 
@@ -162,6 +156,17 @@ fn total_by_gpu(shares: &HashMap<ClientKey, f64>) -> HashMap<usize, f64> {
     totals
 }
 
+/// The larger value of every GPU, in the order of `utilizations`.
+fn larger_loads(utilizations: &[Option<f64>], busy_shares: &HashMap<usize, f64>) -> GpuLoads {
+    utilizations
+        .iter()
+        .enumerate()
+        .map(|(position, utilization)| {
+            larger(*utilization, busy_shares.get(&position).copied()).map(to_load)
+        })
+        .collect()
+}
+
 fn larger(a: Option<f64>, b: Option<f64>) -> Option<f64> {
     a.into_iter().chain(b).reduce(f64::max)
 }
@@ -179,6 +184,16 @@ mod tests {
     }
 
     #[test]
+    fn every_gpu_shows_the_larger_of_its_own_two_values() {
+        let utilizations = [Some(0.0), Some(96.0), None, None];
+        let busy_shares = HashMap::from([(0, 64.0), (1, 71.0), (2, 140.0)]);
+        assert_eq!(
+            larger_loads(&utilizations, &busy_shares),
+            vec![Some(64.0), Some(96.0), Some(100.0), None]
+        );
+    }
+
+    #[test]
     fn clients_add_up_per_gpu() {
         let shares = HashMap::from([((0, 7), 10.0), ((0, 8), 30.0), ((1, 7), 5.0)]);
         assert_eq!(total_by_gpu(&shares), HashMap::from([(0, 40.0), (1, 5.0)]));
@@ -191,7 +206,9 @@ mod tests {
             assert!(gpus.is_empty());
             return;
         };
+        let started = Instant::now();
         let loads = reader.read().expect("the load can be read");
+        assert!(started.elapsed() >= config::GPU_FIRST_INTERVAL);
         assert_eq!(loads.len(), gpus.len());
         assert!(loads
             .iter()

@@ -1,8 +1,8 @@
 //! Keeps the engine from keeping a GPU awake.
 //!
 //! Reading the load wakes a sleeping GPU up to kernel 6.12 and is refused from
-//! 6.15 on. Either way a read restarts the time after which an idle one falls
-//! asleep, so reading every second would keep it awake for good.
+//! 6.13 on. A read can also restart the time after which an idle one falls
+//! asleep, so reading every second could keep it awake for good.
 
 use std::fs;
 use std::path::Path;
@@ -44,7 +44,8 @@ impl Rest {
     }
 
     /// Takes note of a reading. After enough idle ones in a row a GPU that is
-    /// allowed to sleep is left alone for as long as falling asleep takes.
+    /// allowed to sleep is left alone for as long as falling asleep takes, and
+    /// again after every further idle one.
     pub fn observe(&mut self, is_busy: bool, device: &Path, now: Instant) {
         if is_busy {
             *self = Rest::default();

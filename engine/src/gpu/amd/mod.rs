@@ -112,15 +112,25 @@ fn is_readable(device: &Path) -> bool {
     if PowerState::read(device) != PowerState::Awake {
         return true;
     }
-    match read_busy_percent(device) {
+    match ask_awake(device, read_busy_percent) {
         Ok(_) => true,
         Err(e) => {
-            let is_asleep_by_now = PowerState::read(device) != PowerState::Awake;
-            if !is_asleep_by_now {
-                info!("Leaving out a GPU whose load cannot be read: {}", e);
-            }
-            is_asleep_by_now
+            info!("Leaving out a GPU whose load cannot be read: {}", e);
+            false
         }
+    }
+}
+
+/// The load of a GPU whose state was just read as awake, asked for with `read`.
+/// `None` if it has begun to fall asleep since.
+fn ask_awake(
+    device: &Path,
+    read: impl FnOnce(&Path) -> io::Result<f32>,
+) -> io::Result<Option<f32>> {
+    match read(device) {
+        Ok(load) => Ok(Some(load)),
+        Err(_) if PowerState::read(device) != PowerState::Awake => Ok(None),
+        Err(e) => Err(e),
     }
 }
 
@@ -177,15 +187,11 @@ impl Card {
     }
 
     fn read_awake(&mut self, now: Instant) -> io::Result<f32> {
-        match read_busy_percent(&self.device) {
-            Ok(load) => {
-                self.rest.observe(load > 0.0, &self.device, now);
-                Ok(load)
-            }
-            // It fell asleep after its state was read.
-            Err(_) if PowerState::read(&self.device) == PowerState::Asleep => Ok(0.0),
-            Err(e) => Err(e),
-        }
+        let Some(load) = ask_awake(&self.device, read_busy_percent)? else {
+            return Ok(0.0);
+        };
+        self.rest.observe(load > 0.0, &self.device, now);
+        Ok(load)
     }
 }
 
