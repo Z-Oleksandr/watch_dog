@@ -3,6 +3,7 @@
 const path = require("path");
 const webpack = require("webpack");
 const CopyWebpackPlugin = require("copy-webpack-plugin");
+const MinimizerPlugin = require("minimizer-webpack-plugin");
 const { HtmlPagePlugin } = require("./scripts/html_page_plugin");
 
 /** Uncompressed size ceiling per emitted asset and per entrypoint. */
@@ -31,6 +32,20 @@ function demoOptions(env) {
         throw new Error(`demo returnUrl must be a site path or an https URL, got ${returnUrl}`);
     }
     return { publicPath, returnUrl };
+}
+
+/**
+ * Minifies scripts with terser. From 5.114 on, webpack would otherwise use its own
+ * minifier, which still gets fixes for broken output. The two passes are what webpack
+ * gave terser before.
+ */
+function terserMinimizer() {
+    return new MinimizerPlugin({
+        minify: {
+            implementation: MinimizerPlugin.terserMinify,
+            options: { compress: { passes: 2 } },
+        },
+    });
 }
 
 function demoAssetCopies() {
@@ -75,6 +90,9 @@ module.exports = (env = {}, argv) => {
             }),
             ...(isDemo ? [demoAssetCopies()] : []),
         ],
+        optimization: {
+            minimizer: [terserMinimizer(), "..."],
+        },
         performance: {
             hints: isProduction ? "error" : false,
             maxAssetSize: SIZE_BUDGET_BYTES,

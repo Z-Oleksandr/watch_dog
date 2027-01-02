@@ -25,16 +25,13 @@ updates:
       npm-development:
         dependency-type: development
         update-types: [minor, patch]
+        # A new webpack or minimizer can rewrite every shipped script, so each gets a
+        # pull request of its own.
+        exclude-patterns: [webpack, minimizer-webpack-plugin]
     ignore:
       # The types have to match the Node version the host runs on (.nvmrc).
       - dependency-name: "@types/node"
         update-types: [version-update:semver-major]
-      # 5.114 changes every bundle and minifies with webpack's own new minifier, which
-      # still gets fixes for broken output. Remove this entry together with the exact pin
-      # in package.json once a newer minor builds with `[terser, "..."]` as minimizer and
-      # the 3D controls and gauges look the same as before.
-      - dependency-name: webpack
-        update-types: [version-update:semver-minor]
 
   - package-ecosystem: cargo
     directory: /engine
