@@ -21,11 +21,14 @@ chrono = "0.4.39"
 walkdir = "3.1.1"
 which = "8.0.6"
 bollard = "0.22.0"
-tokio-util = { version = "0.7.15", features = ["rt"] }
+tokio-util = { version = "0.7.15", features = ["rt", "codec"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 gpu_registry = { path = "gpu_registry" }
 libproc = "0.15.0"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+nvml-wrapper = "0.13.0"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["test-util"] }

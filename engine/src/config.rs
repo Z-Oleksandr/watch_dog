@@ -3,6 +3,9 @@ use std::time::Duration;
 
 use log::warn;
 
+#[cfg(target_os = "linux")]
+pub mod nvidia;
+
 /// Address the WebSocket server binds to. Override with `WATCH_DOG_ADDR`.
 pub const DEFAULT_BIND_ADDR: &str = "0.0.0.0:8999";
 
