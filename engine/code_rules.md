@@ -377,6 +377,15 @@ Units are part of the wire contract and are consistent per field:
 5. A value the engine has no right to read is sent as `null`, never as 0. On macOS that is the case for the CPU, memory and run time of other users' processes, on Windows for the CPU and run time of protected ones, whose memory is known. Both only without root or administrator rights. Exception: on Linux a process that has used no CPU time at all until now shows 0 once more in the first list after it gets busy, which `sysinfo` does not let us detect.
 6. Missing hardware (no sensors, no disks) produces empty arrays and a `warn`, never an error or a panic.
 
+### What NVIDIA GPUs Tell
+
+- **A GPU that may sleep** (`power/control` is not `on`, as in many laptops) is left out at startup, and the log names it. One that gets this setting later reads `null`. The process list does not count work on a GPU that was left out.
+- **Without NVIDIA's persistence daemon** the driver starts a GPU without a screen for every visit. Its load is `null` until that is done.
+- **A divided GPU (MIG)** tells neither value: its load is `null`, and so is the use of all processes.
+- **Use per process** covers the last 3 seconds. The driver looks about every 200 ms and credits only one program each time ([HAMi-core#429](https://github.com/Project-HAMi/HAMi-core/issues/429)), so the values jump while several share a GPU. Unlike the load, it includes the encoding and decoding of video.
+- **Programs that draw** are `null` until the driver has told the use of one of them (`reader::process_use`).
+- **In a container** with PIDs of its own there is no use per process (`sees_the_drivers_pids`). The load works if the GPU is passed in.
+
 ---
 
 ## 11. File System & Recorded Logs
@@ -414,7 +423,7 @@ Units are part of the wire contract and are consistent per field:
 | `WATCH_DOG_LOG` (falls back to `RUST_LOG`) | `info` | Log level |
 | `WATCH_DOG_ALLOWED_ORIGINS` | none | Web origins accepted besides the panel's own page |
 | `WATCH_DOG_NVIDIA` | `on` | `off` leaves NVIDIA GPUs alone (Linux) |
-| `LD_LIBRARY_PATH` | none | Passed on to the NVIDIA reader process, nothing else is |
+| `LD_LIBRARY_PATH` | none | Passed on to the NVIDIA reader process, nothing else is. Needed where the driver's library is not in a folder of the system, as on NixOS |
 
 **Rules:**
 
@@ -590,6 +599,7 @@ Places where the current code does not yet meet these rules. Fix them opportunis
 8. **Unmaintained `chrono`**: RUSTSEC-2026-0543 covers every version and suggests `jiff` or `time`. It has no known vulnerability. Replace it in `logging` and `logfiles::recorder` as its own change, keeping the timestamp formats ([§18](#18-dependencies--toolchain), rule 1).
 9. **`sysinfo` is held at 0.32**: from 0.33 on it merges temperature sensors that share a label, so of two identical NVMe drives only one is read and an overheating one can go unnoticed. `Components::refresh` and `Disks::refresh` also re-enumerate there, which [§10](#10-hardware-topology--measurements) forbids. Before upgrading, read the Linux hwmon sensors directly and refresh the remaining `Disk` and `Component` entries one by one. Dependabot ignores these versions until then.
 10. **A reader process stuck inside the kernel cannot be ended** ([§3](#3-architecture--code-organization), the NVIDIA reader process): if a call into the NVIDIA driver never returns from there, no signal helps, and the process stays until the driver lets go. The engine starts no second one meanwhile and logs it once.
+11. **NVIDIA support was tried on one real card only**: a Tesla T4 with driver 580.82.07, in a container. Idle and under full load, the gauge agreed with `nvidia-smi`, and so did what the reader process told about one busy program. Not tried on a real card: the GPU column itself, partial load, several GPUs, laptops, programs that draw, MIG. All of that was only run against imitations of NVIDIA's library.
 
 ---
 
