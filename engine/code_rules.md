@@ -87,7 +87,7 @@ Rust has no inheritance. Use small functions, wrapper types (newtypes), and trai
 ```
 src/
 ├── main.rs              ← Composition root: logger, topology probe, sampler, accept loop, shutdown
-├── config.rs            ← Every tunable constant and env-var lookup, each with a doc comment explaining why
+├── config.rs            ← Every tunable constant and env-var lookup, each with a doc comment explaining why; `config/nvidia.rs` holds those of `gpu/nvidia/`
 ├── logging.rs           ← Leveled stdout/stderr logger (log facade)
 ├── topology.rs          ← One-time hardware enumeration → Topology + HardwareHandles
 ├── sampler.rs           ← The single sampling task; serializes once, broadcasts Arc<StatsSnapshot>
@@ -97,6 +97,7 @@ src/
 ├── temperatures.rs      ← Sensor discovery, filtering and reading
 ├── battery.rs           ← Internal battery: presence, charge, external power (blocking)
 ├── gpu/                 ← GPU load: one module per platform, and the busy time arithmetic they share
+│   └── nvidia/          ← NVIDIA GPUs on Linux: finding them, the reader process, and the engine's side of it
 ├── background_read.rs   ← Calls that may never return, on a thread of their own with a time limit
 ├── net_interfaces.rs    ← Which interfaces the network totals are made of
 ├── disk_temps/          ← Drive temperatures and per-drive thresholds: Linux hwmon via sysfs discovery, macOS internal SSD sensor
@@ -111,6 +112,13 @@ src/
 ├── logfiles/            ← Recording, listing and replaying stat logs
 └── docker_mon/          ← Optional Docker container listing and log streaming
 ```
+
+**The NVIDIA reader process.** The engine never loads NVIDIA's library (NVML). It starts itself a second time as `watch_dog --read-nvidia <task> <PCI addresses>` (shown as `watch-dog-gpu` in process lists), and that process loads the library and prints one line of JSON per reading. There are two reasons. Loading and unloading the library leaves a file handle behind every time ([lablup/all-smi#488](https://github.com/lablup/all-smi/issues/488)), and the engine must not hold the GPUs open while nobody looks. And a library that crashes, ends its process or hangs takes only the reader with it. Rules for it:
+
+- There is at most one reader for the gauge and one for the process list. Each runs only while its readings are asked for and ends `config::nvidia::IDLE_LIMIT` after the last request, but not before its first reading, for which it has `FIRST_ANSWER_LIMIT`. A running recording asks for the load too, since it uses the same sampler. A new one starts only when the old one is gone, and after a failure only after a pause that grows.
+- It opens no port and writes no file, apart from a core dump where the system keeps those and a stuck reader has to abort itself. It gets no shell, and of the environment only `LD_LIBRARY_PATH`. Nothing is ever written to its input, which only tells it by closing that the engine is gone.
+- Its output is treated like outside data: line length, number of entries and ranges are checked, and one wrong line ends it and counts as a failure.
+- It never outlives the engine for long: the engine kills it on a normal stop, and if the engine is killed, its next line finds no reader and it ends. If a call into the driver holds it up then, it aborts itself after `IDLE_LIMIT`.
 
 `gpu_registry/` is a second crate in the workspace: the IOKit calls behind the macOS GPU load, and the only place with `unsafe` code ([§16](#16-security), rule 7).
 
@@ -255,8 +263,8 @@ let sampled = tokio::task::spawn_blocking(move || {
 **Rules:**
 
 1. All `sysinfo` refreshes, `WalkDir` scans, `which` lookups and `std::fs` calls run in `spawn_blocking` (or use `tokio::fs`).
-2. A platform call that may never return (the battery library, a GPU driver) runs on a plain thread with a time limit, through `background_read`. The runtime waits for `spawn_blocking` tasks on exit, so there it would keep the engine from stopping.
-3. Never `std::thread::sleep` — use `tokio::time::sleep` / `interval`. The exception is a thread of its own behind `background_read`.
+2. A platform call that may never return (the battery library, a GPU driver) runs on a plain thread with a time limit, through `background_read`. The runtime waits for `spawn_blocking` tasks on exit, so there it would keep the engine from stopping. A library that can also crash or leak runs in a process of its own ([§3](#3-architecture--code-organization), the NVIDIA reader process).
+3. Never `std::thread::sleep` — use `tokio::time::sleep` / `interval`. The exceptions are a thread of its own behind `background_read` and the NVIDIA reader process, which has no runtime.
 4. Never hold a `std::sync::Mutex` guard across `.await`. Use `tokio::sync::Mutex` when a lock must span an await, and keep every critical section as short as possible — copy what you need out and drop the guard.
 5. Any lock that is held across I/O (the `ConnectionSink` write lock) must have both the acquisition and the I/O bounded by a timeout.
 6. `interval`s set `MissedTickBehavior` explicitly (`Delay` for sampling and keepalive) so a stall does not produce a burst of catch-up ticks.
@@ -329,7 +337,7 @@ The engine is a guest on the machine it measures.
 6. **No O(n²) growth over time.** Long-running jobs must not re-read, re-parse or re-sort accumulated data on every iteration.
 7. **Avoid allocations and clones on the per-tick path**; pre-size collections (`Vec::with_capacity`) where the size is known.
 8. **Measure before optimizing and document why.** Performance-motivated code carries a comment with the reason and the measured cost (see `config::TEMP_INTERVAL`).
-9. **Never wake a sleeping device to measure it.** An AMD GPU is read only after `power/runtime_status` has shown that it is awake, and one that is idle and may sleep is left alone for as long as falling asleep takes (`gpu::amd`).
+9. **Never wake a sleeping device to measure it.** An AMD GPU is read only after `power/runtime_status` has shown that it is awake, and one that is idle and may sleep is left alone for as long as falling asleep takes (`gpu::amd`). An NVIDIA GPU is read only if its `power/control` is `on`, so that it never sleeps (`gpu::nvidia`).
 
 ---
 
@@ -405,10 +413,12 @@ Units are part of the wire contract and are consistent per field:
 | `WATCH_DOG_ADDR` | `0.0.0.0:8999` | Bind address |
 | `WATCH_DOG_LOG` (falls back to `RUST_LOG`) | `info` | Log level |
 | `WATCH_DOG_ALLOWED_ORIGINS` | none | Web origins accepted besides the panel's own page |
+| `WATCH_DOG_NVIDIA` | `on` | `off` leaves NVIDIA GPUs alone (Linux) |
+| `LD_LIBRARY_PATH` | none | Passed on to the NVIDIA reader process, nothing else is |
 
 **Rules:**
 
-1. Environment variables are read only in `config.rs` / `logging.rs`, at startup.
+1. Environment variables are read only in `config.rs`, `config/` and `logging.rs`, at startup. `LD_LIBRARY_PATH` is read again for every NVIDIA reader process, which changes nothing.
 2. Empty or unrecognized values fall back to a safe default with a `warn`; values that make the engine unable to function (e.g. an unbindable address) fail startup with a clear message.
 3. **No magic numbers.** Every interval, limit and size is a named constant in `config.rs` with a doc comment explaining *why* it has that value and what depends on it.
 4. Derived values (tick ratios) are computed from the source constants, never hard-coded, and have a test that pins the expected ratio.
@@ -486,7 +496,8 @@ The engine exposes host telemetry to anyone who can reach its port. Accepted: re
 6. **Least privilege**: the engine must work as an unprivileged user. Docker access requires membership in the `docker` group, which is root-equivalent; document it as an opt-in trade-off, never require it.
 7. **No `unsafe` code in the engine**, which declares `#![forbid(unsafe_code)]`. The one exception is the crate `gpu_registry`, because no usable crate reads the GPU load of macOS behind a safe interface. It holds IOKit calls and nothing else, apart from one Mach call in its tests; its interface is safe; every handle has one owning type that releases it; every `unsafe` block holds one operation and a `SAFETY` comment with the documented rule it relies on (Clippy enforces both). Any change to it is reviewed for safety on its own. Its tests count handles, but not Core Foundation objects, so every review also runs them under `leaks`, on a Mac with a GPU: `cargo test -p gpu_registry --no-run`, then `leaks --atExit -- <the printed test binary> --test-threads=1`, which has to report 0 leaks. A new use of `unsafe` needs the same conditions and a decision by the owner.
 8. **Error messages sent to clients are generic**; OS errors, paths and stack details stay in server logs.
-9. **Dependencies are audited** with `cargo audit --deny unsound`, weekly and on every change, and kept current for security fixes.
+9. **Foreign libraries are loaded by name only**, from the system's own folders and those the operator put into `LD_LIBRARY_PATH`, never from a place a client can influence. This concerns `libnvidia-ml.so.1`, which only the NVIDIA reader process loads, and only if the NVIDIA driver is running.
+10. **Dependencies are audited** with `cargo audit --deny unsound`, weekly and on every change, and kept current for security fixes.
 
 ---
 
@@ -578,6 +589,7 @@ Places where the current code does not yet meet these rules. Fix them opportunis
 7. **Log retention**: nothing limits the number or total size of files in `LOG_DIR`.
 8. **Unmaintained `chrono`**: RUSTSEC-2026-0543 covers every version and suggests `jiff` or `time`. It has no known vulnerability. Replace it in `logging` and `logfiles::recorder` as its own change, keeping the timestamp formats ([§18](#18-dependencies--toolchain), rule 1).
 9. **`sysinfo` is held at 0.32**: from 0.33 on it merges temperature sensors that share a label, so of two identical NVMe drives only one is read and an overheating one can go unnoticed. `Components::refresh` and `Disks::refresh` also re-enumerate there, which [§10](#10-hardware-topology--measurements) forbids. Before upgrading, read the Linux hwmon sensors directly and refresh the remaining `Disk` and `Component` entries one by one. Dependabot ignores these versions until then.
+10. **A reader process stuck inside the kernel cannot be ended** ([§3](#3-architecture--code-organization), the NVIDIA reader process): if a call into the NVIDIA driver never returns from there, no signal helps, and the process stays until the driver lets go. The engine starts no second one meanwhile and logs it once.
 
 ---
 

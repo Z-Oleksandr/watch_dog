@@ -5,7 +5,7 @@ The main idea is to be able to see the state of the server's system using any de
 
 The panel shows, live in the browser:
 
-- gauges for the CPU, the temperatures, the GPU (on macOS, and with an AMD card on Linux), the RAM, the network traffic, the storage with the temperature of each drive, and the battery if there is one. Select a heading with a number, for example "Storage", to see each of them;
+- gauges for the CPU, the temperatures, the GPU (on macOS, and with an AMD or NVIDIA card on Linux), the RAM, the network traffic, the storage with the temperature of each drive, and the battery if there is one. Select a heading with a number, for example "Storage", to see each of them;
 - the specifications of the machine;
 - a list of the heaviest processes, by CPU, GPU or RAM;
 - the output of running docker containers;
@@ -76,13 +76,14 @@ Note: the launcher makes the engine binary executable itself. If that fails (rea
 
 ### Engine configuration (optional)
 
-The engine reads three environment variables, all optional:
+The engine reads four environment variables, all optional:
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `WATCH_DOG_ADDR` | `0.0.0.0:8999` | Address the engine binds to. When started through the npm scripts it defaults to `127.0.0.1:8999`, since browsers reach it through the front panel's proxy. |
 | `WATCH_DOG_LOG` | `info` | Log verbosity: `off`, `error`, `warn`, `info`, `debug` or `trace`. `RUST_LOG` is honoured too. |
 | `WATCH_DOG_ALLOWED_ORIGINS` | none | Extra web origins that may connect, separated by commas, for example `https://panel.example.com`. Only needed in the cases [below](#reverse-proxies-and-other-origins). |
+| `WATCH_DOG_NVIDIA` | `on` | `off` makes the engine leave NVIDIA GPUs alone. Linux only. |
 
 The engine stops cleanly on `SIGINT` and `SIGTERM`, closing open browser connections with a proper close frame first, so `pm2 restart watch_dog` and `pm2 stop watch_dog` are safe.
 
@@ -154,10 +155,15 @@ On Linux, some batteries report neither charging nor discharging when a charge l
 
 ### GPU gauge
 
-The gauge below the temperature shows how busy the GPU is, refreshed every second. It appears on macOS and on Linux with an AMD GPU (`amdgpu` driver); with any other GPU, and on Windows, the panel has no GPU gauge. With several GPUs the gauge shows the busiest one; select the heading to see each of them. The number reads `--` while a GPU cannot be read.
+The gauge below the temperature shows how busy the GPU is, refreshed every second. It appears on macOS and on Linux with an AMD GPU (`amdgpu` driver) or an NVIDIA GPU (NVIDIA's own driver); with any other GPU, and on Windows, the panel has no GPU gauge. With several GPUs the gauge shows the busiest one; select the heading to see each of them. The number reads `--` while a GPU cannot be read.
 
 - macOS: the gauge shows the larger of the two values the system offers. Light work in short bursts reads high, by 20 points or more in our measurements. While another monitor or a second engine reads the GPU too, the gauge can jump or read up to about 20 points too low or, with long jobs, too high.
-- Linux: **support for AMD GPUs was written from the documentation of the driver and tested with simulated files only. It has never run on a real card.** Reports are welcome. The engine does not wake a sleeping GPU to read it and shows 0 % for it. An idle GPU that may go to sleep is read only about every 7 seconds, so new work can show up that much later. The gauge covers graphics and computing, not the encoding and decoding of video.
+- Linux with AMD: **support for AMD GPUs was written from the documentation of the driver and tested with simulated files only. It has never run on a real card.** Reports are welcome. The engine does not wake a sleeping GPU to read it and shows 0 % for it. An idle GPU that may go to sleep is read only about every 7 seconds, so new work can show up that much later. The gauge covers graphics and computing, not the encoding and decoding of video.
+- Linux with NVIDIA: **support for NVIDIA GPUs was written from NVIDIA's documentation and tested with imitations of its library only. It has never run on a real card.** Reports are welcome. While somebody looks at the panel or a recording runs, a process named `watch-dog-gpu` reads the GPU through the library that comes with the driver, and a second one does while the process list is open. They end about 5 seconds after the last look, or within a minute if the driver does not answer. The library is looked for in the folders of the system and in those named in `LD_LIBRARY_PATH`, which some systems such as NixOS need.
+  - A GPU that may go to sleep, as in many laptops, is left out, because reading it would keep it awake. The engine's log names it. The setting is `/sys/bus/pci/devices/<address>/power/control`: with `on` the GPU never sleeps and is shown after a restart of the engine. The process list does not count what programs do on a GPU that is left out.
+  - On a machine without a screen the driver may start the GPU for every look, which takes a few seconds and shows `--` meanwhile. NVIDIA's persistence daemon (`nvidia-persistenced`) avoids that.
+  - A GPU divided into several (MIG) shows `--`, since the driver does not tell its load. The gauge does not cover the encoding and decoding of video.
+  - In a container the GPU has to be passed in with NVIDIA's container toolkit.
 
 What single programs use is in the [list of processes](#show-the-heaviest-processes).
 
@@ -203,10 +209,11 @@ That's it - a visual representation of the latest log will be displayed.
 3. Press `by CPU` or `by RAM` to choose the order. Pressing the active one returns to the top of the list. On a machine with a GPU gauge there are three orders, and the buttons offer the two not in use: `sort by CPU`, `sort by GPU`, `sort by RAM`
 4. Press `stop list` (or flip the `functions` toggle switch) to get the earlier text back
 
-The list holds the 40 heaviest processes and can be scrolled with the mouse wheel, by touch or with the arrow keys. The number in the header counts all processes, and `218 hidden` means that the engine may not read 218 of them. They come last whatever they use, so one of them can be the heaviest. On macOS these are the processes of other users, unless the engine runs as root. On Windows they are protected processes, unless it runs as administrator, and only the order by CPU is affected. In the order by GPU nothing is hidden on macOS; on Linux the processes of other users are, unless the engine runs as root with the right to inspect them (`CAP_SYS_PTRACE`, which containers do not have by default).
+The list holds the 40 heaviest processes and can be scrolled with the mouse wheel, by touch or with the arrow keys. The number in the header counts all processes, and `218 hidden` means that the engine may not read 218 of them. They come last whatever they use, so one of them can be the heaviest. On macOS these are the processes of other users, unless the engine runs as root. On Windows they are protected processes, unless it runs as administrator, and only the order by CPU is affected. In the order by GPU nothing is hidden on macOS; on Linux with an AMD GPU the processes of other users are, unless the engine runs as root with the right to inspect them (`CAP_SYS_PTRACE`, which containers do not have by default).
 
 - `CPU %`: 100 % is one core, as in `top` and Activity Monitor, so a program that uses several cores shows more than 100. The CPU gauge is different: there 100 % is the whole machine.
-- `GPU %`: 100 % is one GPU, as on the gauge. The column is only there on a machine with a GPU gauge. On macOS it can show less than the gauge, for two reasons. While several programs use the GPU at once, macOS counts the time in which their work overlaps for only one of them. So one program can show too little and another too much, and the first in the list is not always the cause of the load. And the work of a program that sets up a new queue on the GPU for every job is partly lost, or even reads 0.0. On Linux it includes the encoding and decoding of video, so it can show more than the gauge. The time a job waits behind another one counts too, so a program can show up to twice its use or more while others keep the GPU busy. `–` stands there for programs that compute with ROCm, for any program in the first moment after it started to use the GPU, and before kernel 5.19 for all programs that use it, since the driver does not tell their share.
+- `GPU %`: 100 % is one GPU, as on the gauge. The column is only there on a machine with a GPU gauge. On macOS it can show less than the gauge, for two reasons. While several programs use the GPU at once, macOS counts the time in which their work overlaps for only one of them. So one program can show too little and another too much, and the first in the list is not always the cause of the load. And the work of a program that sets up a new queue on the GPU for every job is partly lost, or even reads 0.0. With an AMD GPU it includes the encoding and decoding of video, so it can show more than the gauge. The time a job waits behind another one counts too, so a program can show up to twice its use or more while others keep the GPU busy. `–` stands there for programs that compute with ROCm, for any program in the first moment after it started to use the GPU, and before kernel 5.19 for all programs that use it, since the driver does not tell their share.
+  With an NVIDIA GPU the number is what the driver tells for the last 3 seconds, and the encoding and decoding of video counts there too. The driver looks several times per second and credits only one program each time, so the numbers jump while several programs share the GPU. Programs that draw show `–` until the driver has told the use of one of them, since some drivers never do. The whole column shows `–` with a divided GPU (MIG), and it is not there when the engine runs in a container with process numbers of its own, which is the default.
 - `RAM MB`: resident memory on Linux, the working set on Windows, and the memory footprint on macOS, which is the value Activity Monitor shows. One MB is 1,000,000 bytes here, as on the RAM gauge. Activity Monitor and `top` count 1,048,576, so their numbers are about 5 % lower.
 - `–` means that the value is not known. A process that has just started shows its CPU after a few seconds, and Linux kernel threads have no memory of their own.
 - On a phone the running time and the PID are left out.
