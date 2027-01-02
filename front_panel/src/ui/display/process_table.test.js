@@ -54,11 +54,11 @@ describe("ProcessTable", () => {
         expect(root.classList.contains("display_2--processes")).toBe(false);
     });
 
-    it("explains_the_cpu_scale_while_it_waits_for_the_first_list", () => {
+    it("explains_the_scale_while_it_waits_for_the_first_list", () => {
         table.open(PROCESS_ORDER.CPU);
         const waiting = root.querySelector(".process-list__waiting");
         expect(waiting.hidden).toBe(false);
-        expect(waiting.textContent).toContain("100 % CPU = one core");
+        expect(waiting.textContent).toBe("Reading processes… 100 % = one core");
         table.render(list([PROCESS]));
         expect(waiting.hidden).toBe(true);
     });
@@ -99,10 +99,10 @@ describe("ProcessTable", () => {
         expect(scroller().classList.contains("process-list--incomplete")).toBe(false);
     });
 
-    it("explains_the_gpu_scale_while_it_waits_for_a_list_by_gpu", () => {
-        table.open(PROCESS_ORDER.GPU, { hasGpu: true });
-        expect(root.querySelector(".process-list__waiting").textContent).toContain(
-            "100 % GPU = one GPU"
+    it("explains_the_gpu_scale_too_where_there_is_one", () => {
+        table.open(PROCESS_ORDER.CPU, { hasGpu: true });
+        expect(root.querySelector(".process-list__waiting").textContent).toBe(
+            "Reading processes… 100 % = one core or one GPU"
         );
     });
 

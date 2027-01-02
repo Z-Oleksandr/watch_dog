@@ -131,8 +131,8 @@ export class ProcessTable {
         this.#root.classList.add(SHOWN_CLASS);
         this.#scroller.hidden = false;
         this.#waiting.hidden = false;
-        this.#waiting.textContent = `Reading processes… ${
-            order === PROCESS_ORDER.GPU ? "100 % GPU = one GPU" : "100 % CPU = one core"
+        this.#waiting.textContent = `Reading processes… 100 % = one core${
+            hasGpu ? " or one GPU" : ""
         }`;
         this.#showGpuColumn(hasGpu);
         this.#showTotal("", 0);
