@@ -7,12 +7,10 @@ import {
     PROCESS_LIST_INTERVAL_MS,
     PROCESS_LIST_ROWS,
     PROCESSES,
-    SECONDS_PER_HOUR,
 } from "./config.js";
 
 const FIRST_PID = 400;
 const MAX_PID_STEP = 900;
-const MAX_RUN_TIME_S = 40 * 24 * SECONDS_PER_HOUR;
 
 /** @returns {string | undefined} the order a request asks for, if there is one */
 function decodeOrder(message) {
@@ -37,11 +35,13 @@ function shareOut(total, weights) {
  * The process list of one connection. Like the engine, it takes a moment for
  * the first list, sends one every few seconds until stopped, and answers a
  * change of order at once. Its processes share the load of the machine, so that
- * the list never claims much more than the gauges show.
+ * the list never claims much more than the gauges show, and each of them started
+ * while the machine was up.
  */
 export class ProcessListStream {
     #random;
     #readLoad;
+    #readUptime;
     #emit;
     #processes;
     #order = null;
@@ -52,16 +52,19 @@ export class ProcessListStream {
      * @param {object} options
      * @param {import("./random.js").Random} options.random
      * @param {() => { cpu: number, gpu: number }} options.readLoad  Load of the machine.
+     * @param {() => number} options.readUptime  Uptime of the machine in seconds.
      * @param {(frame: object) => void} options.emit
      */
-    constructor({ random, readLoad, emit }) {
+    constructor({ random, readLoad, readUptime, emit }) {
         this.#random = random;
         this.#readLoad = readLoad;
+        this.#readUptime = readUptime;
         this.#emit = emit;
+        const uptime = readUptime();
         let pid = FIRST_PID;
         this.#processes = PROCESSES.map(([name, usualCpu, usualRam, usualGpu = 0]) => {
             pid += random.int(1, MAX_PID_STEP);
-            const run_time = random.int(0, MAX_RUN_TIME_S);
+            const startedAt = random.int(0, uptime);
             return {
                 pid,
                 name,
@@ -71,7 +74,8 @@ export class ProcessListStream {
                 cpu: usualCpu,
                 ram: usualRam,
                 gpu: usualGpu,
-                run_time,
+                startedAt,
+                run_time: uptime - startedAt,
             };
         });
     }
@@ -102,14 +106,15 @@ export class ProcessListStream {
 
     #schedule(delayMs) {
         this.#timer = setTimeout(() => {
-            this.#advance(delayMs / 1000);
+            this.#advance();
             this.#send();
             this.#schedule(PROCESS_LIST_INTERVAL_MS);
         }, delayMs);
     }
 
-    #advance(seconds) {
+    #advance() {
         const load = this.#readLoad();
+        const uptime = this.#readUptime();
         const cpu = shareOut(
             load.cpu * PROCESS_CPU_SHARE,
             this.#processes.map(({ usualCpu }) => this.#cpuWeight(usualCpu))
@@ -122,7 +127,7 @@ export class ProcessListStream {
             process.cpu = cpu[i];
             process.gpu = gpu[i];
             process.ram = this.#nextRam(process.usualRam);
-            process.run_time += seconds;
+            process.run_time = uptime - process.startedAt;
         });
     }
 
@@ -159,7 +164,7 @@ export class ProcessListStream {
                     cpu,
                     ram,
                     gpu,
-                    run_time: Math.floor(run_time),
+                    run_time,
                 })
             ),
         });

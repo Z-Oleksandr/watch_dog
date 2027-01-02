@@ -27,6 +27,7 @@ describe("ProcessListStream", () => {
         stream = new ProcessListStream({
             random: new Random(3),
             readLoad: () => ({ cpu: 300, gpu: 40 }),
+            readUptime: () => 86_400,
             emit: (frame) => frames.push(frame),
         });
     });
@@ -132,6 +133,7 @@ describe("ProcessListStream", () => {
             const following = new ProcessListStream({
                 random: engine.forkRandom(),
                 readLoad: () => engine.load,
+                readUptime: () => engine.uptime,
                 emit: ({ processes }) => {
                     list = {
                         cpu: total(processes, "cpu"),
@@ -183,6 +185,7 @@ describe("ProcessListStream", () => {
             const early = new ProcessListStream({
                 random: engine.forkRandom(),
                 readLoad: () => engine.load,
+                readUptime: () => engine.uptime,
                 emit: (frame) => frames.push(frame),
             });
             early.start(BY_CPU);
