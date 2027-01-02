@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { DATA_TYPE, validateFrame } from "../protocol/messages.js";
-import { CPU, DISKS, RAM, TEMP_SENSORS } from "./config.js";
+import { DATA_TYPE, SYSTEM_INFO_FIELDS, validateFrame } from "../protocol/messages.js";
+import { CPU, DISKS, NETWORK, RAM, TEMP_SENSORS } from "./config.js";
 import { SimulatedMachine } from "./machine.js";
 import { Random } from "./random.js";
 
@@ -38,6 +38,11 @@ describe("SimulatedMachine", () => {
         expect(validateFrame(info).ok).toBe(true);
     });
 
+    it("sends_exactly_the_system_info_fields_the_panel_reserves_rows_for", () => {
+        const { data_type: _type, ...fields } = new SimulatedMachine(new Random(1)).systemInfo();
+        expect(Object.keys(fields)).toEqual(SYSTEM_INFO_FIELDS);
+    });
+
     it("produces_only_stats_frames_the_panel_accepts", () => {
         const { frames } = run();
         for (const frame of frames) {
@@ -53,6 +58,9 @@ describe("SimulatedMachine", () => {
                 expect(usage).toBeGreaterThanOrEqual(0);
                 expect(usage).toBeLessThanOrEqual(100);
             });
+            expect(frame.gpu_usage).toHaveLength(1);
+            expect(frame.gpu_usage[0]).toBeGreaterThan(0);
+            expect(frame.gpu_usage[0]).toBeLessThanOrEqual(100);
             expect(frame.ram_used).toBeGreaterThan(0);
             expect(frame.ram_used).toBeLessThanOrEqual(RAM.totalMb);
             frame.disks_used_space.forEach((used, i) => {
@@ -61,6 +69,7 @@ describe("SimulatedMachine", () => {
             });
             expect(frame.network_received).toBeGreaterThanOrEqual(0);
             expect(frame.network_transmitted).toBeGreaterThanOrEqual(0);
+            expect(frame.network_interval_ms).toBe(1000);
             expect(frame.temperatures).toHaveLength(TEMP_SENSORS.length);
             expect(frame.disks_temperatures).toHaveLength(DISKS.length);
         }
@@ -86,6 +95,20 @@ describe("SimulatedMachine", () => {
         const peakDown = Math.max(...frames.map((f) => f.network_received));
         expect(peakCpu).toBeGreaterThan(50);
         expect(peakDown).toBeGreaterThan(10_000);
+    });
+
+    it("varies_the_size_of_its_traffic_bursts_and_rests_most_of_the_time", () => {
+        const received = run(7).frames.map((f) => f.network_received);
+        const between = (low, high) => received.filter((kb) => kb > low && kb <= high).length;
+        expect(between(-1, NETWORK.idleDownKb.max)).toBeGreaterThan(TICKS * 0.7);
+        expect(between(NETWORK.idleDownKb.max, 12_500)).toBeGreaterThan(0);
+        expect(between(12_500, NETWORK.burstDownKb.max)).toBeGreaterThan(0);
+    });
+
+    it.each([1, 2, 3, 4, 5, 6, 7, 8])("starts_a_download_soon_with_seed_%s", (seed) => {
+        const soon = run(seed).frames.slice(0, NETWORK.firstDownloadTicks.max);
+        const fastest = Math.max(...soon.map((f) => f.network_received));
+        expect(fastest).toBeGreaterThanOrEqual(NETWORK.burstDownKb.min * NETWORK.burstFloor);
     });
 
     it("is_deterministic_for_a_seed", () => {

@@ -12,5 +12,6 @@ export function createStores() {
         logList: createStore(null),
         logData: createStore(null),
         containerList: createStore(null),
+        processList: createStore(null),
     });
 }

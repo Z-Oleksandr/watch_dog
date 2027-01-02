@@ -79,16 +79,18 @@ belong there. The release workflow does not wait for them.
 
 | Check | Runs | Locally |
 | --- | --- | --- |
-| `engine` | rustfmt, Clippy, build, tests | in `engine/`: `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` |
-| `engine-check (windows-latest)`, `engine-check (macos-latest)` | type-check for the other two release platforms | `cargo check --locked --all-targets` on that platform |
+| `engine` | rustfmt, Clippy, build, tests | in `engine/`: `cargo fmt --all --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings`, `cargo test --locked --workspace` |
+| `engine-check (windows-latest)` | type-check | `cargo check --locked --workspace --all-targets` on Windows |
+| `engine-check (macos-latest)` | Clippy and tests, since the GPU code of macOS is compiled nowhere else | on macOS the same Clippy and test commands as for `engine` |
 | `frontend` | ESLint, Prettier, Vitest, production and demo builds | in `front_panel/`: `npm run check`, `npm run build`, `npm run build:demo` |
 | `release-scripts` | ShellCheck, version computation tests | `shellcheck scripts/*.sh`, `scripts/test_compute_version.sh` |
 | `audit-npm` | high and critical advisories in shipped packages, critical ones anywhere | in `front_panel/`: `npm audit --omit=dev --audit-level=high`, `npm audit --audit-level=critical` |
 | `audit-cargo` | vulnerable and unsound crates; unmaintained and yanked ones are only reported | in `engine/`: `cargo audit --deny unsound` |
 
-The audits (`.github/workflows/audit.yml`) also run daily, because advisories are
-published between pushes. GitHub disables schedules in public repositories after
-60 days without activity; Dependabot alerts cover that gap when they are enabled.
+The audits (`.github/workflows/audit.yml`) also run weekly. New advisories are
+reported by Dependabot alerts as soon as GitHub lists them; the weekly run adds
+unsound and yanked crates, which often have no alert. GitHub disables schedules in public
+repositories after 60 days without activity, but alerts keep working.
 
 The Rust version is pinned in `engine/rust-toolchain.toml` for CI and releases,
 and the Node version in `front_panel/.nvmrc`. Generate `package-lock.json` with
@@ -112,10 +114,10 @@ npm 11: npm 10 drops the `libc` fields of platform-specific packages.
 
 ## Dependabot
 
-`.github/dependabot.yml` opens weekly PRs for npm, cargo, the Rust toolchain and
-GitHub Actions, once a version is 7 days old. Security fixes are not delayed, but
-they need *Dependabot alerts* and *Dependabot security updates* enabled under
-Settings → Advanced Security; the file alone does not turn them on.
+`.github/dependabot.yml` opens monthly PRs for npm, cargo, the Rust toolchain and
+GitHub Actions, once a version is 7 days old. Security fixes do not wait for either.
+They depend on *Dependabot alerts* and *Dependabot security updates*, which are
+enabled under Settings → Advanced Security; the file alone does not turn them on.
 
 - `fix(deps)` PRs update shipped code, so merging one publishes a patch release.
   `chore(deps)`, `chore(deps-dev)` and `ci(deps)` PRs do not release.
@@ -125,4 +127,9 @@ Settings → Advanced Security; the file alone does not turn them on.
 - Major updates, and minor updates of shipped packages, arrive as separate PRs. Read
   the changelog and try the panel before merging them.
 - `ignore` entries in the file hold back versions that do not fit this project, each
-  with its reason. They do not affect security updates.
+  with its reason. They use `update-types`, which security updates ignore. An entry
+  with `versions` would block security updates too.
+- `webpack` is also pinned to an exact version in `front_panel/package.json`, so that
+  `npm update` does not move it. The entry in the file says when to lift both.
+- Dependabot updates only the crates named in `engine/Cargo.toml`, apart from security
+  fixes. Run `cargo update` in `engine/` from time to time for the others.

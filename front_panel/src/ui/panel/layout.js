@@ -1,9 +1,6 @@
 import { getTheme } from "../../util/theme.js";
 import { friendlySensorName } from "./sensor_names.js";
 
-/** Network dials read up to this many Mb/s until traffic exceeds it. */
-export const NET_BASE_MAX = 500;
-
 /** Dial range for a sensor that reports no critical value, in °C. */
 const TEMP_FALLBACK_CRITICAL = 105;
 /** Temperature readouts turn ruby at this, or earlier for sensors with a low critical value. */
@@ -14,6 +11,16 @@ const TEMP_ALERT_RATIO = 0.85;
 const MAX_LABEL_CHARS = 14;
 
 const round = (v) => Math.round(v);
+
+/** Model names are wide: digits and capitals, which reach the rim of the dial earlier. */
+const MAX_GPU_LABEL_CHARS = 11;
+
+/** What GPU names start with and a dial has no room for. */
+const GPU_MAKER = /^(?:AMD|Apple|Intel|NVIDIA)\s+(?:(?:GeForce|Instinct|Radeon)\s+)?/i;
+
+function shorten(label, maxChars = MAX_LABEL_CHARS) {
+    return label.length > maxChars ? `${label.slice(0, maxChars - 1)}…` : label;
+}
 
 /** Splits `total` CPU threads into `clusters` near-equal groups. */
 export function distributeThreads(total, clusters) {
@@ -29,19 +36,6 @@ export function tempZones(critical) {
         { from: 0, to: 0.7 * critical, color: theme.emerald },
         { from: 0.7 * critical, to: 0.85 * critical, color: theme.amber },
         { from: 0.85 * critical, to: critical, color: theme.ruby },
-    ];
-}
-
-/** A plain green band up to the base range; amber and red near a wider maximum. */
-export function netZones(max) {
-    const theme = getTheme();
-    if (max <= NET_BASE_MAX) {
-        return [{ from: 0, to: max, color: theme.emerald }];
-    }
-    return [
-        { from: 0, to: 0.8 * max, color: theme.emerald },
-        { from: 0.8 * max, to: 0.9 * max, color: theme.amber },
-        { from: 0.9 * max, to: max, color: theme.ruby },
     ];
 }
 
@@ -105,12 +99,8 @@ export function tempClusterOptions(groups) {
         },
         members: groups.map((group) => {
             const critical = group.critical || TEMP_FALLBACK_CRITICAL;
-            const label = group.display;
             return {
-                label:
-                    label.length > MAX_LABEL_CHARS
-                        ? `${label.slice(0, MAX_LABEL_CHARS - 1)}…`
-                        : label,
+                label: shorten(group.display),
                 unit: "°",
                 max: critical,
                 zones: tempZones(critical),
@@ -118,5 +108,34 @@ export function tempClusterOptions(groups) {
                 alertAt: tempAlertAt(group.critical),
             };
         }),
+    };
+}
+
+/**
+ * A label per GPU: the model without its maker, or the GPU's number when the
+ * model is unknown or does not tell it apart from the others.
+ * @param {Array<{ name: string | null }>} gpus
+ * @returns {string[]}
+ */
+export function gpuLabels(gpus) {
+    const models = gpus.map(({ name }) => (name ?? "").trim().replace(GPU_MAKER, ""));
+    return models.map((model, i) => {
+        const isUnique = models.filter((other) => other === model).length === 1;
+        return model !== "" && isUnique ? shorten(model, MAX_GPU_LABEL_CHARS) : `GPU ${i}`;
+    });
+}
+
+/**
+ * Gauge cluster options for the GPU section: one dial, or the busiest GPU plus
+ * one dial each. An average would hide a full GPU among idle ones.
+ * @param {Array<{ name: string | null }>} gpus
+ */
+export function gpuClusterOptions(gpus) {
+    const dial = { unit: "%", max: 100, format: round };
+    return {
+        id: "gpu",
+        title: "GPU",
+        summary: { ...dial, label: gpus.length > 1 ? "Busiest" : "GPU", aggregate: "max" },
+        members: gpuLabels(gpus).map((label) => ({ ...dial, label })),
     };
 }

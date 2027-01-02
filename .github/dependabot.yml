@@ -2,12 +2,14 @@ version: 2
 
 # Shipped code is grouped by patch updates only: for 0.x packages such as three
 # or bollard, a "minor" update can be breaking and deserves its own pull request.
-# The cooldown applies to version updates; security updates are never delayed.
+# The schedule and the cooldown apply to version updates only; security updates
+# open as soon as an advisory has a fix. To keep it that way, `ignore` entries use
+# `update-types`: an entry with `versions` would block security updates as well.
 updates:
   - package-ecosystem: npm
     directory: /front_panel
     schedule:
-      interval: weekly
+      interval: monthly
     cooldown:
       default-days: 7
     open-pull-requests-limit: 5
@@ -23,15 +25,21 @@ updates:
       npm-development:
         dependency-type: development
         update-types: [minor, patch]
-    # The types have to match the Node version the host runs on (.nvmrc).
     ignore:
+      # The types have to match the Node version the host runs on (.nvmrc).
       - dependency-name: "@types/node"
         update-types: [version-update:semver-major]
+      # 5.114 changes every bundle and minifies with webpack's own new minifier, which
+      # still gets fixes for broken output. Remove this entry together with the exact pin
+      # in package.json once a newer minor builds with `[terser, "..."]` as minimizer and
+      # the 3D controls and gauges look the same as before.
+      - dependency-name: webpack
+        update-types: [version-update:semver-minor]
 
   - package-ecosystem: cargo
     directory: /engine
     schedule:
-      interval: weekly
+      interval: monthly
     cooldown:
       default-days: 7
     open-pull-requests-limit: 5
@@ -52,7 +60,7 @@ updates:
   - package-ecosystem: rust-toolchain
     directory: /engine
     schedule:
-      interval: weekly
+      interval: monthly
     cooldown:
       default-days: 7
     open-pull-requests-limit: 5
@@ -63,7 +71,7 @@ updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly
     cooldown:
       default-days: 7
     open-pull-requests-limit: 5

@@ -8,10 +8,11 @@ const LIST_TIMEOUT_MS = 5000;
  * "docker log": fetch the container list, pick one with +/- and start its
  * output stream into a portal.
  * @param {import("./context.js").PanelContext} ctx
+ * @param {AbortSignal} signal  Aborted when the operator leaves the function.
  * @param {() => void} onDone
  */
-export async function startContainerStdout(ctx, onDone) {
-    const { display, controls, transport, streams, stores } = ctx;
+export async function startContainerStdout(ctx, signal, onDone) {
+    const { display, controls, transport, streams, portals, stores } = ctx;
 
     display.writeLine("Getting containers list...");
     let frame;
@@ -23,11 +24,13 @@ export async function startContainerStdout(ctx, onDone) {
             LIST_TIMEOUT_MS
         );
     } catch (err) {
+        if (signal.aborted) return;
         log.warn("docker", "container list not received", { err });
         display.writeLine("No container list received from engine");
         onDone();
         return;
     }
+    if (signal.aborted) return;
 
     streams.setContainerNames(frame.list);
     const containers = streams.containers();
@@ -60,8 +63,9 @@ export async function startContainerStdout(ctx, onDone) {
     controls.buttons[2].assign(() => {
         const index = indexAt(position);
         display.pendingChoice(`Container ${index} selected`, true);
-        streams.open(index);
-        const message = encodeStreamRequest(index);
+        const channel = streams.open(index);
+        portals.show(channel);
+        const message = encodeStreamRequest(index, channel);
         display.writeLine(`Sending request: ${REQUEST_TYPE.START_CONTAINER_OUTPUT} ${message}`);
         if (!transport.send(REQUEST_TYPE.START_CONTAINER_OUTPUT, message)) {
             display.writeLine("Request not sent: no connection to engine");

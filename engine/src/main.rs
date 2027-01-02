@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -8,12 +10,17 @@ use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
+mod background_read;
+mod battery;
 mod config;
 mod disk_temps;
 mod docker_mon;
+mod gpu;
 mod helpers;
 mod logfiles;
 mod logging;
+mod net_interfaces;
+mod processes;
 mod sampler;
 mod system_info;
 mod system_stats;
@@ -24,6 +31,7 @@ mod ws;
 use docker_mon::DockerMonitor;
 use logfiles::recorder::Recorder;
 use system_info::SystemInfoTemplate;
+use ws::origin::OriginPolicy;
 use ws::AppContext;
 
 #[tokio::main]
@@ -33,11 +41,25 @@ async fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
+    let has_battery = background_read::ask("look for a battery", battery::is_present)
+        .await
+        .unwrap_or(false);
+
+    let gpu = background_read::ask("look for a GPU", gpu::detect)
+        .await
+        .unwrap_or_default();
+
+    let (gpus, has_process_gpu) = (gpu.gpus, gpu.processes.is_some());
+
     // The machine is enumerated once. Everything downstream indexes readings
     // against this snapshot, so it must not be rebuilt while the engine runs.
     // Probing reads sysfs and procfs (and queries every drive's sensor), so
     // it runs on the blocking pool like every other hardware read.
-    let probed = match tokio::task::spawn_blocking(topology::probe).await {
+    let probed = match tokio::task::spawn_blocking(move || {
+        topology::probe(has_battery, gpus, has_process_gpu)
+    })
+    .await
+    {
         Ok(probed) => probed,
         Err(e) => {
             error!("The topology probe task failed: {}", e);
@@ -59,7 +81,15 @@ async fn main() -> ExitCode {
     let shutdown = CancellationToken::new();
     let tracker = TaskTracker::new();
 
-    let stats = sampler::spawn(Arc::clone(&topology), handles, &tracker, shutdown.clone());
+    let stats = sampler::spawn(
+        Arc::clone(&topology),
+        handles,
+        gpu.loads,
+        &tracker,
+        shutdown.clone(),
+    );
+
+    let processes = processes::sampler::spawn(gpu.processes, &tracker, shutdown.clone());
 
     let addr = config::bind_addr();
     let listener = match TcpListener::bind(&addr).await {
@@ -77,11 +107,13 @@ async fn main() -> ExitCode {
         info_template,
         docker,
         stats: stats.clone(),
+        processes,
         log_index: logfiles::new_log_index(),
         recorder: Arc::new(Recorder::new()),
         tracker: tracker.clone(),
         shutdown: shutdown.clone(),
         connection_slots: Arc::new(Semaphore::new(config::MAX_CONNECTIONS)),
+        origins: OriginPolicy::new(&config::allowed_origins()),
     });
 
     accept_loop(listener, ctx, shutdown.clone()).await;

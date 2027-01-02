@@ -8,11 +8,13 @@ import { resolveSocketUrl } from "./transport/endpoint.js";
 import { STATE, Transport } from "./transport/socket.js";
 import { BootSequence } from "./ui/boot/boot_sequence.js";
 import { Display } from "./ui/display/display.js";
+import { ProcessTable } from "./ui/display/process_table.js";
 import { attachDisplayScroll } from "./ui/display/scroll.js";
 import { InfoDisplay } from "./ui/panel/info_display.js";
 import { Panel } from "./ui/panel/panel.js";
+import { attachScrollHint } from "./ui/panel/scroll_hint.js";
 import { PortalManager } from "./ui/portals/portal_manager.js";
-import { isMobile, prefersReducedMotion } from "./util/device.js";
+import { prefersReducedMotion } from "./util/device.js";
 import { log } from "./util/logger.js";
 import { getTheme } from "./util/theme.js";
 
@@ -65,19 +67,23 @@ async function main() {
     getTheme();
     const reducedMotion = prefersReducedMotion();
 
+    const info = new InfoDisplay(requireElement(".display"));
     const displayRoot = requireElement(".display_2");
-    const display = new Display(displayRoot, { isMobile: isMobile(), reducedMotion });
-    attachDisplayScroll(displayRoot, display);
+    const display = new Display(displayRoot, { reducedMotion });
+    const processTable = new ProcessTable(displayRoot);
+    attachDisplayScroll(displayRoot, display, { isActive: () => !processTable.isShown });
 
     const panel = new Panel({
         cpu: requireElement("#cpu-cluster"),
         temp: requireElement("#temp-cluster"),
+        gpu: requireElement("#gpu-cluster"),
         storage: requireElement("#storage-cluster"),
         ram: requireElement("#ram-gauge"),
         netDown: requireElement("#net-down-gauge"),
         netUp: requireElement("#net-up-gauge"),
+        battery: requireElement("#battery-gauge"),
     });
-    const info = new InfoDisplay(requireElement(".display"));
+    [".col-left", ".col-right"].forEach((column) => attachScrollHint(requireElement(column)));
 
     const controlsRoot = requireElement(".control2");
     const controlsLoading = createControls(controlsRoot, display);
@@ -115,6 +121,7 @@ async function main() {
             [DATA_TYPE.LOG_LIST]: (f) => stores.logList.set(f),
             [DATA_TYPE.LOG_DATA]: (f) => stores.logData.set(f),
             [DATA_TYPE.CONTAINER_LIST]: (f) => stores.containerList.set(f),
+            [DATA_TYPE.PROCESS_LIST]: (f) => stores.processList.set(f),
         },
         isStreamChannel: (channel) => streams.has(channel),
         onStreamLine: (channel, line) =>
@@ -179,7 +186,7 @@ async function main() {
                 announceConnected();
             }
         } else if (state === STATE.CLOSED) {
-            streams.clear();
+            portals.loseStreams();
             if (boot.hasRun) {
                 display.writeLine("WebSocket connection closed");
                 panel.zero();
@@ -203,7 +210,9 @@ async function main() {
         transport,
         stores,
         streams,
+        portals,
         display,
+        processTable,
         panel,
         controls,
         request: createRequest(transport),

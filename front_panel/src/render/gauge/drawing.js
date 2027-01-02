@@ -90,18 +90,46 @@ const AUX_READING_OFFSET = 0.12;
 const AUX_READING_FONT = 0.06;
 const MIN_AUX_FONT_PX = 9;
 
+/** Halo of a lit sign, as shares of the dial's size: wider than high, like the sign. */
+const LAMP_RADIUS = 0.085;
+const LAMP_STRETCH = 1.5;
+
+/** The light of a small lamp behind a sign. A gradient, because a blur would cost more per frame. */
+function drawLampGlow(ctx, x, y, s) {
+    const [r, g, b] = hexToRgb(getTheme().glow);
+    const radius = s * LAMP_RADIUS;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(LAMP_STRETCH, 1);
+    const light = ctx.createRadialGradient(0, 0, 0, 0, 0, radius);
+    light.addColorStop(0, `rgba(${r}, ${g}, ${b}, 0.35)`);
+    light.addColorStop(0.45, `rgba(${r}, ${g}, ${b}, 0.16)`);
+    light.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`);
+    ctx.fillStyle = light;
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+}
+
 /**
  * A small secondary reading between the hub and the top numerals, drawn
- * under the needle. Cream normally, ruby when `alert` is set.
- * @param {{ text: string, alert: boolean }} reading
+ * under the needle. Cream normally, ruby when `alert` is set, glowing like a
+ * sign with a lamp behind it when `isLit` is set.
+ * @param {{ text: string, alert: boolean, isLit: boolean }} reading
  */
 export function drawAuxReading(ctx, cx, cy, s, reading) {
     const theme = getTheme();
-    ctx.fillStyle = reading.alert ? theme.ruby : theme.cream;
+    const y = cy - s * AUX_READING_OFFSET;
+    if (reading.isLit) {
+        drawLampGlow(ctx, cx, y, s);
+    }
+    const plainColor = reading.isLit ? theme.lamp : theme.cream;
+    ctx.fillStyle = reading.alert ? theme.ruby : plainColor;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.font = `500 ${Math.max(MIN_AUX_FONT_PX, s * AUX_READING_FONT)}px ${theme.fontBody}`;
-    ctx.fillText(reading.text, cx, cy - s * AUX_READING_OFFSET);
+    ctx.fillText(reading.text, cx, y);
 }
 
 /** Background texture for the control panel scene. */

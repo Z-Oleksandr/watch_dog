@@ -5,6 +5,7 @@ use bollard::Docker;
 use log::{error, info, warn};
 use tokio::sync::Mutex;
 
+pub mod log_lines;
 pub mod send_containers;
 pub mod stream_container;
 

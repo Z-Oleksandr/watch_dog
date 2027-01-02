@@ -1,35 +1,20 @@
-import { log } from "../../util/logger.js";
+import { readFlag, writeFlag } from "../../util/storage.js";
 import { DecoGauge } from "./deco_gauge.js";
 
 const STORAGE_PREFIX = "wd_cluster_";
 /** Matches the `.cluster-members` grid transition in deco.css. */
 const EXPAND_TRANSITION_MS = 350;
 
-function readExpanded(id) {
-    try {
-        return localStorage.getItem(STORAGE_PREFIX + id);
-    } catch {
-        return null;
-    }
-}
-
-function writeExpanded(id, expanded) {
-    try {
-        localStorage.setItem(STORAGE_PREFIX + id, expanded ? "1" : "0");
-    } catch (err) {
-        log.debug("cluster", "could not persist expanded state", { id, err });
-    }
-}
-
 /**
  * A summary gauge plus an expandable grid of member gauges (one per CPU
  * group, sensor group or disk). Expansion state persists per cluster id.
+ * `stacked` puts the members in one column, sized from the summary gauge.
  */
 export class GaugeCluster {
     #abort = new AbortController();
     #expandTimer = null;
 
-    constructor(container, { id, title, summary, members, collapsed = true }) {
+    constructor(container, { id, title, summary, members, collapsed = true, stacked = false }) {
         this.id = id;
         this.memberOpts = members;
         this.aggregate = summary.aggregate || "avg";
@@ -39,6 +24,7 @@ export class GaugeCluster {
 
         this.root = document.createElement("section");
         this.root.className = "deco-cluster";
+        this.root.classList.toggle("deco-cluster--stacked", stacked);
         container.appendChild(this.root);
 
         const single = members.length <= 1;
@@ -68,8 +54,7 @@ export class GaugeCluster {
             return new DecoGauge(slot, opts);
         });
 
-        const stored = readExpanded(this.id);
-        const expanded = stored === null ? !collapsed : stored === "1";
+        const expanded = readFlag(STORAGE_PREFIX + this.id) ?? !collapsed;
         this.#setExpanded(expanded, true);
 
         const { signal } = this.#abort;
@@ -118,7 +103,7 @@ export class GaugeCluster {
             this.header.setAttribute("aria-expanded", String(expanded));
         }
         if (!skipStore) {
-            writeExpanded(this.id, expanded);
+            writeFlag(STORAGE_PREFIX + this.id, expanded);
         }
         if (expanded && this.memberGauges.length > 1) {
             clearTimeout(this.#expandTimer);
@@ -133,6 +118,12 @@ export class GaugeCluster {
         this.#setExpanded(!this.expanded);
     }
 
+    /**
+     * Shows one value per member. A member with null has no reading; the summary
+     * leaves it out and has none itself when nobody has.
+     * @param {Array<number | null>} values
+     * @param {number} [summaryValue]  Replaces the summary's own calculation.
+     */
     setValues(values, summaryValue) {
         this.values = values;
         if (this.memberGauges.length > 1) {
@@ -168,12 +159,13 @@ export class GaugeCluster {
         if (values.length === 0) return 0;
         if (this.memberGauges.length <= 1) return values[0];
         if (this.aggregate === "max") {
-            return Math.max(...values);
+            const known = values.filter((value) => value !== null);
+            return known.length > 0 ? Math.max(...known) : null;
         }
         if (this.aggregate === "sum-ratio") {
             const used = values.reduce((a, b) => a + b, 0);
             const capacity = this.memberOpts.reduce((a, m) => a + m.max, 0) || 1;
-            return (used / capacity) * 100;
+            return Math.min(100, (used / capacity) * 100);
         }
         return values.reduce((a, b) => a + b, 0) / values.length;
     }

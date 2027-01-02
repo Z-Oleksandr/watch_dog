@@ -3,12 +3,15 @@ import {
     CPU,
     DISK_ACTIVITY,
     DISKS,
+    GPU,
     NETWORK,
+    PROCESSES,
     RAM,
     SYSTEM_INFO,
     TEMP_SENSORS,
     TEMPERATURE_JITTER_C,
     TEMPERATURE_RESPONSE,
+    TICK_MS,
     UPTIME_RANGE_S,
 } from "./config.js";
 import { clamp } from "./random.js";
@@ -17,8 +20,12 @@ const MB_PER_GB = 1000;
 const PERCENT = 100;
 const DECIMALS = 10;
 
+/** What the simulated processes use of the GPU together. */
+const USUAL_GPU_LOAD = PROCESSES.reduce((total, [, , , gpu = 0]) => total + gpu, 0);
+
 const roundTenth = (value) => Math.round(value * DECIMALS) / DECIMALS;
-const mean = (values) => values.reduce((sum, v) => sum + v, 0) / values.length;
+const sum = (values) => values.reduce((total, v) => total + v, 0);
+const mean = (values) => sum(values) / values.length;
 const approach = (current, target, response) => current + (target - current) * response;
 
 /**
@@ -31,11 +38,13 @@ export class SimulatedMachine {
     #cpu;
     #cpuTargets;
     #ramUsed;
+    #gpuLoad = USUAL_GPU_LOAD;
     #diskUsed;
     #diskTemps;
     #sensorTemps;
-    #downBurst = 0;
-    #upBurst = 0;
+    #downBurst = { ticksLeft: 0, peakKb: 0 };
+    #upBurst = { ticksLeft: 0, peakKb: 0 };
+    #ticksToFirstDownload;
 
     /** @param {import("./random.js").Random} random */
     constructor(random) {
@@ -47,10 +56,20 @@ export class SimulatedMachine {
         this.#diskUsed = DISKS.map((disk) => disk.sizeGb * MB_PER_GB * disk.usedFraction);
         this.#diskTemps = DISKS.map((disk) => disk.idleC);
         this.#sensorTemps = TEMP_SENSORS.map((sensor) => sensor.idleC);
+        const { min, max } = NETWORK.firstDownloadTicks;
+        this.#ticksToFirstDownload = random.int(min, max);
     }
 
     get uptime() {
         return this.#uptime;
+    }
+
+    /**
+     * What the last stats frame showed, for the processes that cause it.
+     * @returns {{ cpu: number, gpu: number }} `cpu` in percent of one core, `gpu` in percent
+     */
+    get load() {
+        return { cpu: sum(this.#cpu), gpu: this.#gpuLoad };
     }
 
     /** The `data_type` 0 frame. */
@@ -63,6 +82,8 @@ export class SimulatedMachine {
             init_ram_total: RAM.totalMb,
             temp_sensors: TEMP_SENSORS.map(({ label, critical }) => ({ label, critical })),
             disks_temp_warning: DISKS.map((disk) => disk.warningC),
+            gpus: [{ name: GPU.name }],
+            has_process_gpu: true,
         };
     }
 
@@ -88,9 +109,13 @@ export class SimulatedMachine {
         this.#advanceCpu();
         const load = mean(this.#cpu) / PERCENT;
         this.#advanceRam(load);
+        this.#advanceGpu();
         this.#advanceDisks(load);
         this.#advanceSensors(load);
-        const [received, transmitted] = this.#sampleNetwork();
+        this.#ticksToFirstDownload -= 1;
+        if (this.#ticksToFirstDownload === 0) {
+            this.#startBurst(this.#downBurst, NETWORK.burstDownKb);
+        }
 
         return {
             data_type: DATA_TYPE.STATS,
@@ -98,11 +123,21 @@ export class SimulatedMachine {
             ram_total: RAM.totalMb,
             ram_used: Math.round(this.#ramUsed),
             disks_used_space: this.#diskUsed.map(Math.round),
-            network_received: received,
-            network_transmitted: transmitted,
+            network_received: this.#trafficKb(
+                this.#downBurst,
+                NETWORK.burstDownKb,
+                NETWORK.idleDownKb
+            ),
+            network_transmitted: this.#trafficKb(
+                this.#upBurst,
+                NETWORK.burstUpKb,
+                NETWORK.idleUpKb
+            ),
+            network_interval_ms: TICK_MS,
             uptime: this.#uptime,
             temperatures: this.#sensorTemps.map(roundTenth),
             disks_temperatures: this.#diskTemps.map((t) => (t === null ? null : roundTenth(t))),
+            gpu_usage: [roundTenth(this.#gpuLoad)],
         };
     }
 
@@ -134,6 +169,11 @@ export class SimulatedMachine {
         );
     }
 
+    #advanceGpu() {
+        const target = USUAL_GPU_LOAD * this.#random.between(1 - GPU.jitter, 1 + GPU.jitter);
+        this.#gpuLoad = approach(this.#gpuLoad, target, GPU.response);
+    }
+
     #advanceDisks(load) {
         const random = this.#random;
         const { growthMbPerTick, cleanupChance, cleanupFraction } = DISK_ACTIVITY;
@@ -161,25 +201,24 @@ export class SimulatedMachine {
         });
     }
 
-    #sampleNetwork() {
+    /** Any size between small and large is as likely as any other. */
+    #startBurst(burst, { min, max }) {
         const random = this.#random;
-        if (this.#downBurst === 0 && random.chance(NETWORK.burstChance)) {
-            this.#downBurst = random.int(NETWORK.burstTicks.min, NETWORK.burstTicks.max);
-        }
-        if (this.#upBurst === 0 && random.chance(NETWORK.burstChance)) {
-            this.#upBurst = random.int(NETWORK.burstTicks.min, NETWORK.burstTicks.max);
-        }
-        const down = this.#trafficKb(this.#downBurst > 0, NETWORK.burstDownKb, NETWORK.idleDownKb);
-        const up = this.#trafficKb(this.#upBurst > 0, NETWORK.burstUpKb, NETWORK.idleUpKb);
-        this.#downBurst = Math.max(0, this.#downBurst - 1);
-        this.#upBurst = Math.max(0, this.#upBurst - 1);
-        return [down, up];
+        const size = random.between(0, 1);
+        burst.ticksLeft = random.int(NETWORK.burstTicks.min, NETWORK.burstTicks.max);
+        burst.peakKb = min * Math.pow(max / min, size);
     }
 
-    #trafficKb(bursting, burstRange, idleRange) {
-        const range = bursting ? burstRange : idleRange;
-        const base = this.#random.between(range.min, range.max);
-        const spread = 1 + this.#random.between(-NETWORK.burstJitter, NETWORK.burstJitter);
-        return Math.max(0, Math.round(base * spread));
+    /** Traffic of one tick. Now and then a burst starts. */
+    #trafficKb(burst, burstKb, idleKb) {
+        const random = this.#random;
+        if (burst.ticksLeft === 0 && random.chance(NETWORK.burstChance)) {
+            this.#startBurst(burst, burstKb);
+        }
+        if (burst.ticksLeft === 0) {
+            return Math.round(random.between(idleKb.min, idleKb.max));
+        }
+        burst.ticksLeft -= 1;
+        return Math.round(burst.peakKb * random.between(NETWORK.burstFloor, 1));
     }
 }

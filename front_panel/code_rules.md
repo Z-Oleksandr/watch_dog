@@ -319,7 +319,7 @@ The wire format is owned jointly with the engine. It is documented here and in t
 { "type": "start_log", "message": 4 }
 ```
 
-`type` is one of: `start_log`, `get_log_list`, `get_log_data`, `get_containers`, `start_container_output`, `stop_container_output`. `message` is always a number. The engine ignores unknown types and unparseable JSON with a warning, so a typo on the client is a silent no-op. Types are constants in `protocol/`, never string literals at call sites.
+`type` is one of: `start_log`, `get_log_list`, `get_log_data`, `get_containers`, `start_container_output`, `stop_container_output`, `start_process_list` (`0` by CPU, `1` by RAM, `2` by GPU, only after `has_process_gpu`; a second one changes the order), `stop_process_list`. `message` is always a number. The engine ignores unknown types and unparseable JSON with a warning, so a typo on the client is a silent no-op. Types are constants in `protocol/`, never string literals at call sites.
 
 **Engine → Client**: every frame carries `data_type`:
 
@@ -331,19 +331,44 @@ The wire format is owned jointly with the engine. It is documented here and in t
 | 3           | Log file list                             | On request             |
 | 4           | Log file data (CPU/RAM + net series)      | On request             |
 | 5           | Container list                            | On request             |
-| ≥ 6         | Container output stream on a channel      | Streaming              |
+| 6           | Process list, heaviest first              | Every 3 s on request   |
+| ≥ 1000      | Container output stream on a channel      | Streaming              |
 
 Drive temperatures ride on existing frames: `disks_temp_warning` (topology) and
 `disks_temperatures` (stats, refreshed every 30th frame) are optional per-disk
 °C arrays aligned with `disks_space`, with `null` for a disk without a sensor.
 The validator rejects a length mismatch; the panel skips unchanged values.
 
+The battery does the same: `has_battery` (topology) and `battery` (stats, refreshed
+every 10th frame) are both optional and missing on a machine without one. `battery`
+is `null` after a failed read, otherwise `{ percent, external_power, charging }` with
+`percent` from 0 to 100.
+
+GPUs as well: `gpus` (topology) holds `{ name }` per GPU, the name `null` when
+unknown, and `gpu_usage` (stats) the load of each in percent, `null` after a failed
+read. Both are missing on a machine without a GPU the engine can read.
+`has_process_gpu` (topology) says that process lists carry `gpu` and that they can be
+ordered by it. An engine without it does not know that order, so never ask for it.
+
+`network_interval_ms` (stats) is the time over which `network_received` and
+`network_transmitted` were counted. A rate divides by it. Older engines do not send
+it; the panel then assumes one second.
+
+A process list carries `order` (`cpu`, `ram` or `gpu`), the `total` number of processes,
+how many of them are `unreadable` for the engine in this order (ranked last whatever
+they use, so the panel shows the number) and up to 40 `processes` with `pid`, `name`,
+`cpu` (percent of one core), `ram` (MB), `run_time` (seconds) and, with
+`has_process_gpu`, `gpu` (percent of one GPU). `null` marks a value
+the engine could not read and is shown as `–`, never as 0. The first list takes about
+1.3 s, or 5.5 s after a failed read. An older engine ignores the request, so the
+panel gives up after 8 s.
+
 ### Rules
 
 1. **One protocol module.** `protocol/messages.js` holds the `DATA_TYPE` and `REQUEST_TYPE` constants and a validator per frame type. No other file spells `data_type` or a request string.
 2. **Validate every inbound frame before use.** A validator checks the presence and JS type of each field the handler reads, and array lengths against the topology (`temperatures.length === temp_sensors.length`). On failure: log at `warn` with the frame, drop it. Never throw from a validator.
 3. **Unknown `data_type` is not an error.** It is logged once at `debug` and dropped. Forward compatibility with a newer engine matters because the engine is a separate release artifact.
-4. **Never encode structure into a number.** The channel derivation `Number(`${index}99899${channel}`)` is a load-bearing convention with the engine. It is centralized in one function with a doc-comment pointing at the engine decoder, and covered by a unit test. Any future protocol change replaces it with explicit fields.
+4. **Never encode structure into a number.** The start request `Number(`${index}99899${channel}`)` is a load-bearing convention with the engine. It is centralized in one function with a doc-comment pointing at the engine decoder, and covered by a unit test. Any future protocol change replaces it with explicit fields.
 5. **Dispatch by table, not by chain:**
 
 ```js
@@ -354,6 +379,7 @@ const HANDLERS = Object.freeze({
     [DATA_TYPE.LOG_LIST]: handleLogList,
     [DATA_TYPE.LOG_DATA]: handleLogData,
     [DATA_TYPE.CONTAINER_LIST]: handleContainerList,
+    [DATA_TYPE.PROCESS_LIST]: handleProcessList,
 });
 
 function dispatch(frame) {
@@ -548,7 +574,7 @@ The dashboard runs 24/7 on a wall-mounted device. Leaks that take a day to matte
 
 ### Bounded Everything
 
-1. The teleprinter buffer (42 lines), portal log containers, and any queue have a hard cap. Portal logs drop the oldest DOM rows beyond `MAX_PORTAL_LINES` (e.g. 500). Container output is unbounded on the engine side; the client must not mirror that.
+1. The teleprinter buffer (42 lines), portal log containers, and any queue have a hard cap. Portal logs drop the oldest DOM rows beyond `MAX_LOG_LINES` (500). Container output is unbounded on the engine side; the client must not mirror that.
 2. Text queues waiting on the typing animation are capped. If the operator triggers 40 lines while one is typing, coalesce or drop with a "..." marker.
 3. No per-message allocation of large objects. Reuse typed arrays for series data; reuse `Path2D` for static gauge geometry.
 
@@ -603,7 +629,7 @@ Canvas, three.js, and Chart.js render modules import `theme` and never contain a
 
 1. Every animation respects `@media (prefers-reduced-motion: reduce)`.
 2. Animate `transform` and `opacity` only. Never animate `width`, `height`, `top`, `left`, or `box-shadow` in a loop.
-3. Breakpoints at `≤ 768px` (phone: single column) and `≤ 1200px` (tablet: two columns) at minimum. The panel is designed to be opened from a phone on the LAN.
+3. Breakpoints at `< 768px` (phone: single column; `MOBILE_BREAKPOINT_PX` in `panel.js` is the same width) and `≤ 1200px` (tablet: two columns) at minimum. The panel is designed to be opened from a phone on the LAN.
 4. `overflow-y: hidden` on `body` is acceptable only with an in-app scroll surface that works on touch. Verify on a real phone, not just DevTools.
 
 ---
@@ -612,7 +638,7 @@ Canvas, three.js, and Chart.js render modules import `theme` and never contain a
 
 The dashboard is a control surface, not a brochure. It must be operable, not merely visible.
 
-1. **Live regions**: the teleprinter display is `aria-live="polite"` and `role="log"` so screen readers announce new lines. Gauges expose their value via `role="meter"` with `aria-valuenow` / `aria-valuemin` / `aria-valuemax` / `aria-label`.
+1. **Live regions**: the teleprinter display is `aria-live="polite"` and `role="log"` so screen readers announce new lines. While it shows the process list it is `off`, since a table that refreshes every 3 s must not be read out; a `role="status"` line announces start, order and end instead. Gauges expose their value via `role="meter"` with `aria-valuenow` / `aria-valuemin` / `aria-valuemax` / `aria-label`.
 2. **Keyboard**: every action reachable via the 3D buttons and toggles has a keyboard equivalent. A hidden but focusable button row (or a `<dialog>` command palette) is acceptable; a WebGL canvas alone is not.
 3. **Focus**: `:focus-visible` styles on every interactive element, in brass, high contrast. Never `outline: none` without a replacement.
 4. **Contrast**: text on lacquer meets WCAG AA (4.5:1). `--cream-dim` on `--face` is checked, not assumed.
@@ -650,7 +676,7 @@ The panel runs on a LAN and has no authentication. The threat model is: any devi
 ### Dependencies
 
 1. `package-lock.json` is committed and CI installs with `npm ci`. Never `npm install` in CI.
-2. CI audits daily and on every change. It fails on `high` or `critical` advisories in `dependencies`, and on `critical` ones anywhere in the tree.
+2. CI audits weekly and on every change. It fails on `high` or `critical` advisories in `dependencies`, and on `critical` ones anywhere in the tree.
 3. `dependencies` holds everything that ships: what the server needs at runtime (`express`; the `/ws` proxy in `server/proxy.js` is built on `node:http` and needs no package) and the browser libraries bundled into `dist/` (`three`, `chart.js`, `chartjs-plugin-zoom`). The browser libraries are listed there so that the audit covers them and their updates trigger a release. Build tools (`webpack`, `webpack-cli`) and development helpers (`nodemon`) are `devDependencies`.
 4. `ws` is not a direct dependency of this package (the proxy brings its own). Unused dependencies are removed.
 5. Adding a dependency requires: a maintained project, a compatible license (GPL-3.0-or-later project; MIT/BSD/Apache-2.0 deps are fine), and a reason it beats 30 lines of local code.
@@ -726,7 +752,7 @@ module.exports = (env, argv) => {
         devtool: isProd ? "hidden-source-map" : "eval-cheap-module-source-map",
         plugins: [
             new webpack.DefinePlugin({ __DEV__: JSON.stringify(!isProd) }),
-            new HtmlWebpackPlugin({ template: "public/index.html" }),
+            new HtmlPagePlugin({ template, filename: "index.html", demo, values }),
         ],
         performance: {
             maxAssetSize: 400_000,
@@ -738,7 +764,7 @@ module.exports = (env, argv) => {
 ```
 
 1. Production builds use content hashes, `clean: true`, hidden source maps (kept for debugging, not served), and a bundle size budget that fails the build.
-2. `HtmlWebpackPlugin` injects the hashed script name into `index.html`. Hand-maintaining `<script src="/main.js">` breaks the moment hashes are introduced.
+2. `HtmlPagePlugin` (`scripts/html_page_plugin.js`) injects the hashed script name into `index.html`. Hand-maintaining `<script src="/main.js">` breaks the moment hashes are introduced. In the template, `{{name}}` is an HTML-escaped value from `webpack.config.js`, and markup between `<!-- demo:start -->` and `<!-- demo:end -->` appears only in the demo build. An unknown placeholder or unpaired marker fails the build.
 3. Dynamic `import()` for Chart.js and the 3D controls so the gauges render before three.js finishes downloading.
 4. `mode` is never hard-coded; scripts pass it.
 
@@ -834,18 +860,25 @@ What remains, ordered by value:
    simulated engine in `src/demo/` already drives the real `Transport` in a
    Vitest test; a Playwright run against the `build:demo` output would cover
    the rendered flows on every PR.
-3. **Renderer tests.** `DecoGauge`, `ControlPanel` and the chart window have no
-   automated coverage; they need a canvas mock or visual snapshots.
-4. **System info layout at narrow widths.** The "specifications" plaque overlaps
-   the first row of the right column below ~900 px; the columns should start
-   below the plaque.
-5. **Container channel 0.** The wire convention gives container 0 the same
-   `data_type` as the topology frame. The dispatcher disambiguates by
-   `log_line`; a future protocol revision should give streams their own
-   `data_type` and carry the channel as a field.
+3. **Renderer tests.** The chart window has no automated coverage, and the tests
+   of `DecoGauge` and `ControlPanel` run on a fake canvas (`test/fake_canvas.js`)
+   that does not check what is drawn; that needs visual snapshots.
+4. **Container numbers are shared.** The engine keeps one list of containers for
+   all clients and numbers it anew on every request. A second browser asking for
+   the list between another one's list and choice can shift the numbers. A future
+   protocol revision should start a stream by container id, give streams their
+   own `data_type` and carry the channel as a field.
 
 ### Conventions Established
 
+- Container windows live in `.portal-layer`, which covers the page without taking
+  clicks. A window is raised by `z-index` and never moved in the DOM, because a
+  moved element loses its scroll position and its focus.
+- A container is known by its name, and its index is used only in the start
+  request. `StreamRegistry` gives every stream a channel of its own, from 1000
+  upwards, and never uses one twice.
+- `LogView` writes at most ten times a second and owns the reading place. Whatever
+  changes the size of a log notes the place before and shows it again afterwards.
 - `main.js` is the only module with side effects at import; everything else
   exports classes or functions and is constructed there.
 - Frames are validated in `protocol/messages.js` before any handler runs; a
@@ -853,6 +886,25 @@ What remains, ordered by value:
 - Every listener group is owned by an `AbortController`; `destroy()` aborts it.
 - Colors and fonts in canvas, WebGL and chart code come from `util/theme.js`,
   which reads the `:root` custom properties in `deco.css`.
+- The 3D panel renders on demand. Whatever changes its look calls its `onChange`,
+  which requests a frame; callers of `assign()`, `press()` or `toggle()` do not.
+- The top gauges and the teleprinter share the height that the other panels of
+  the centre column leave (`.vitals-row` and `.display_2` in `deco.css`); the
+  specifications take their height from the number of rows.
+- The side columns scroll when they are too long. `attachScrollHint` marks a column
+  while there is more below; the mark takes no room and is hidden from screen readers.
+- A menu function gets an `AbortSignal` from `features/activity.js` and checks it
+  after every wait. Each switch ends the running function, so a late answer never
+  takes over the buttons or the teleprinter.
+- `ProcessTable` covers the teleprinter's rows instead of writing into them, so the
+  lines underneath carry on. It makes its rows once and changes only cells that
+  differ, which keeps the scroll position; scrolling is the browser's own.
+- `LineBuffer` holds everything the teleprinter shows. `Display` changes it and
+  then renders, and never reads text back from its rows.
+- The teleprinter's lines and the process list get their font, size and line height
+  from one rule in `deco.css`. `Display` reads the row height from there and counts
+  the rows that fit; the list of rows is exactly as high as they are, so a wrapped
+  line never leaves half a row at the top.
 - `__DEV__` gates the query-string mocks, the `?ws=` endpoint override and the
   `window.__watchdog` hook used by headless checks; none exist in production.
 - `__DEMO__` gates the simulated engine; it is true only in `build:demo`,
@@ -864,4 +916,4 @@ What remains, ordered by value:
 
 ---
 
-**Last Updated**: 2026-12-03
+**Last Updated**: 2027-01-02

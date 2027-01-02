@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { tempAlertAt, tempClusterOptions } from "./layout.js";
+import { gpuClusterOptions, gpuLabels, tempAlertAt, tempClusterOptions } from "./layout.js";
 
 describe("tempAlertAt", () => {
     it("alerts_at_90_for_a_sensor_with_a_high_critical_value", () => {
@@ -31,5 +31,42 @@ describe("tempClusterOptions", () => {
 
     it("gives_a_single_group_summary_that_group_threshold", () => {
         expect(tempClusterOptions([group(80)]).summary.alertAt).toBe(68);
+    });
+});
+
+describe("gpuLabels", () => {
+    const labels = (...names) => gpuLabels(names.map((name) => ({ name })));
+
+    it("names_the_model_without_its_maker", () => {
+        expect(
+            labels(
+                "NVIDIA GeForce RTX 4090",
+                "AMD Radeon RX 7600",
+                "AMD Instinct MI210",
+                "Apple M1 Max"
+            )
+        ).toEqual(["RTX 4090", "RX 7600", "MI210", "M1 Max"]);
+    });
+
+    it("numbers_equal_and_unknown_models_by_position", () => {
+        expect(labels("NVIDIA A100", null, "NVIDIA A100", "Apple M1 Max")).toEqual([
+            "GPU 0",
+            "GPU 1",
+            "GPU 2",
+            "M1 Max",
+        ]);
+    });
+
+    it("keeps_every_label_within_11_characters", () => {
+        expect(labels("NVIDIA RTX PRO 6000 Blackwell Server Edition")).toEqual(["RTX PRO 60…"]);
+    });
+});
+
+describe("gpuClusterOptions", () => {
+    it("calls_the_summary_of_several_gpus_the_busiest", () => {
+        const summaries = [1, 2].map(
+            (count) => gpuClusterOptions(Array(count).fill({ name: null })).summary.label
+        );
+        expect(summaries).toEqual(["GPU", "Busiest"]);
     });
 });

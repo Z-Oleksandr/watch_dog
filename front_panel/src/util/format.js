@@ -15,6 +15,22 @@ export function formatSecondsToTime(secondsInput) {
     return `${days} days, ${hours}:${minutes}:${seconds} hours`;
 }
 
+/**
+ * Formats how long a process has been running, as `120d`, `41d 06h`, `2h 14m`,
+ * `12m` or `45s`.
+ * @param {number} seconds
+ */
+export function formatRunTime(seconds) {
+    const minutes = Math.floor(seconds / 60);
+    const hours = Math.floor(minutes / 60);
+    const days = Math.floor(hours / 24);
+    const padded = (value) => String(value).padStart(2, "0");
+    if (days >= 100) return `${days}d`;
+    if (days > 0) return `${days}d ${padded(hours % 24)}h`;
+    if (hours > 0) return `${hours}h ${padded(minutes % 60)}m`;
+    return minutes > 0 ? `${minutes}m` : `${Math.floor(seconds)}s`;
+}
+
 // eslint-disable-next-line no-control-regex -- ESC is the point of this pattern.
 const ANSI_ESCAPE = /\x1b\[[0-9;]*[A-Za-z]/g;
 

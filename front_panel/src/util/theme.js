@@ -23,6 +23,7 @@ const TOKENS = Object.freeze({
     ruby: ["--ruby", "#c03546"],
     steel: ["--steel", "#5b8cbe"],
     glow: ["--glow", "#ffb84d"],
+    lamp: ["--lamp", "#ffe08a"],
     grid: ["--grid", "#2a2a2e"],
     fontBody: ["--font-body", "'Josefin Sans', sans-serif"],
     fontDisplay: ["--font-display", "'Limelight', 'Josefin Sans', sans-serif"],

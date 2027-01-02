@@ -3,20 +3,23 @@ export const PRESS_DELAY_MS = 200;
 
 /**
  * A push button in the 3D panel. Holds a default action/label (set once at
- * boot) and a current one that features swap in and out.
+ * boot) and a current one that features swap in and out. `onChange` runs when
+ * its animation starts, so the on-demand renderer picks it up.
  */
 export class Button {
     #defaultAction = null;
     #defaultLabel = null;
     #action = null;
     #timer = null;
+    #onChange;
 
-    constructor(number, model, animation, mixer, label) {
+    constructor(number, model, animation, mixer, label, { onChange = () => {} } = {}) {
         this.number = number;
         this.model = model;
         this.animation = animation;
         this.mixer = mixer;
         this.label = label;
+        this.#onChange = onChange;
     }
 
     get hasAction() {
@@ -33,14 +36,12 @@ export class Button {
         if (typeof action !== "function") {
             throw new TypeError(`button ${this.number}: action must be a function`);
         }
-        this.#action = action;
-        this.label.setText(text);
+        this.#become(action, text);
     }
 
     resetToDefault() {
         if (this.#defaultAction) {
-            this.#action = this.#defaultAction;
-            this.label.setText(this.#defaultLabel);
+            this.#become(this.#defaultAction, this.#defaultLabel);
         }
     }
 
@@ -53,6 +54,7 @@ export class Button {
             this.animation.paused = false;
             this.animation.play();
             this.animation.reset();
+            this.#onChange();
         }
         if (!this.#action) {
             return false;
@@ -65,5 +67,12 @@ export class Button {
 
     destroy() {
         clearTimeout(this.#timer);
+    }
+
+    /** Drops a press that still waits, as it was meant for the old function. */
+    #become(action, text) {
+        clearTimeout(this.#timer);
+        this.#action = action;
+        this.label.setText(text);
     }
 }

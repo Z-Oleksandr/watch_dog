@@ -60,6 +60,70 @@ describe("parseFrame", () => {
     });
 });
 
+describe("GPU fields", () => {
+    it.each([undefined, [], [{ name: "Apple M1 Max" }, { name: null }]])(
+        "accepts_the_gpus_%j",
+        (gpus) => {
+            expect(validateFrame({ ...topology, gpus }).ok).toBe(true);
+        }
+    );
+
+    it.each([null, {}, ["Apple M1 Max"], [{}], [{ name: 7 }]])("rejects_the_gpus_%j", (gpus) => {
+        expect(validateFrame({ ...topology, gpus })).toMatchObject({ reason: "gpus" });
+    });
+
+    it("knows_whether_processes_have_a_gpu_use", () => {
+        expect(validateFrame({ ...topology, has_process_gpu: true }).ok).toBe(true);
+        expect(validateFrame({ ...topology, has_process_gpu: 1 })).toMatchObject({
+            reason: "has_process_gpu",
+        });
+    });
+
+    it.each([undefined, [], [41.7], [null, 0]])("accepts_the_loads_%j", (usage) => {
+        expect(validateFrame({ ...stats, gpu_usage: usage }).ok).toBe(true);
+    });
+
+    it.each([null, 41.7, ["41"]])("rejects_the_loads_%j", (usage) => {
+        expect(validateFrame({ ...stats, gpu_usage: usage })).toMatchObject({
+            reason: "gpu_usage",
+        });
+    });
+});
+
+const battery = { percent: 80, external_power: true, charging: false };
+
+describe("battery fields", () => {
+    it.each([undefined, null, battery, { ...battery, percent: 0 }, { ...battery, percent: 100 }])(
+        "accepts_the_reading_%j",
+        (reading) => {
+            expect(validateFrame({ ...stats, battery: reading }).ok).toBe(true);
+        }
+    );
+
+    it.each([
+        80,
+        {},
+        { ...battery, percent: 101 },
+        { ...battery, percent: -1 },
+        { ...battery, percent: null },
+        { ...battery, external_power: 1 },
+        { ...battery, charging: undefined },
+    ])("rejects_the_reading_%j", (reading) => {
+        expect(validateFrame({ ...stats, battery: reading })).toMatchObject({ reason: "battery" });
+    });
+
+    it("accepts_a_topology_with_and_without_a_battery", () => {
+        expect(validateFrame({ ...topology, has_battery: true }).ok).toBe(true);
+        expect(validateFrame({ ...topology, has_battery: false }).ok).toBe(true);
+    });
+
+    it("rejects_a_battery_flag_that_is_not_a_boolean", () => {
+        expect(validateFrame({ ...topology, has_battery: 1 })).toMatchObject({
+            reason: "has_battery",
+        });
+    });
+});
+
 describe("validateFrame", () => {
     it("accepts_a_well_formed_topology", () => {
         expect(validateFrame(topology).ok).toBe(true);
@@ -89,6 +153,16 @@ describe("validateFrame", () => {
             reason: "cpu_usage",
         });
         expect(validateFrame({ ...stats, uptime: "soon" })).toMatchObject({ reason: "uptime" });
+    });
+
+    it.each([undefined, 1, 1096])("accepts_the_network_interval_%s", (interval) => {
+        expect(validateFrame({ ...stats, network_interval_ms: interval }).ok).toBe(true);
+    });
+
+    it.each([0, -1, null, "1000"])("rejects_the_network_interval_%j", (interval) => {
+        expect(validateFrame({ ...stats, network_interval_ms: interval })).toMatchObject({
+            reason: "network_interval_ms",
+        });
     });
 
     it("accepts_per_disk_temperatures_with_nulls", () => {
@@ -148,6 +222,36 @@ describe("validateFrame", () => {
         ).toMatchObject({ reason: "cnr_data" });
         expect(validateFrame({ ...frame, net_data: { network: { down: [] } } })).toMatchObject({
             reason: "net_data.network",
+        });
+    });
+
+    it("validates_process_lists", () => {
+        const process = { pid: 7, name: "worker", cpu: 12.5, ram: 300, run_time: 60 };
+        const frame = {
+            data_type: DATA_TYPE.PROCESS_LIST,
+            order: "cpu",
+            total: 1,
+            unreadable: 0,
+            processes: [process],
+        };
+        const withProcess = (change) => ({ ...frame, processes: [{ ...process, ...change }] });
+        expect(validateFrame(frame).ok).toBe(true);
+        expect(validateFrame(withProcess({ cpu: null, ram: null, run_time: null })).ok).toBe(true);
+        expect(validateFrame({ ...frame, order: "gpu" }).ok).toBe(true);
+        expect(validateFrame({ ...frame, order: "pid" })).toMatchObject({ reason: "order" });
+        expect(validateFrame({ ...frame, total: -1 })).toMatchObject({ reason: "total" });
+        expect(validateFrame({ ...frame, unreadable: null })).toMatchObject({
+            reason: "unreadable",
+        });
+        expect(validateFrame({ ...frame, processes: {} })).toMatchObject({ reason: "processes" });
+        for (const change of [{ name: 5 }, { pid: 1.5 }, { cpu: "1" }, { ram: -1 }, { gpu: -1 }]) {
+            expect(validateFrame(withProcess(change))).toMatchObject({ reason: "processes" });
+        }
+        for (const gpu of [0, 61.3, null]) {
+            expect(validateFrame(withProcess({ gpu })).ok).toBe(true);
+        }
+        expect(validateFrame(withProcess({ run_time: undefined }))).toMatchObject({
+            reason: "processes",
         });
     });
 

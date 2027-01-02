@@ -36,7 +36,7 @@
 Every rule below follows from how the engine actually runs:
 
 - **Single binary, single instance per host.** Shipped as a prebuilt executable for Linux x86_64, Windows x86_64 and macOS arm64, started by the front_panel npm scripts from `engine/app_<os>/` and usually kept alive by a process manager (pm2).
-- **One protocol: WebSocket on `0.0.0.0:8999` by default.** The browser panel (served separately by `front_panel` on port 9000) connects directly to the engine.
+- **One protocol: WebSocket on `0.0.0.0:8999` by default.** The browser panel is served separately by `front_panel` on port 9000, which also forwards the panel's WebSocket (`/ws`) to the engine.
 - **Unauthenticated, LAN-facing.** Any device that can reach the port can connect. The engine is therefore read-only by design (see [Security](#16-security)).
 - **Runs for months.** Anything that grows without bound (memory, tasks, file handles, log files) is a bug, even if it takes weeks to show up.
 - **Shares the machine it monitors.** Its own CPU, memory and I/O cost is part of what it reports. Idle cost must be ~zero and active cost must not scale with the number of open browsers.
@@ -93,17 +93,26 @@ src/
 ├── sampler.rs           ← The single sampling task; serializes once, broadcasts Arc<StatsSnapshot>
 ├── system_stats.rs      ← Per-tick collection (blocking; called only from spawn_blocking)
 ├── system_info.rs       ← Static host description, probed once
+├── processes/           ← Process list on request: reading, ranking, and the sampler that runs only while it is shown
 ├── temperatures.rs      ← Sensor discovery, filtering and reading
+├── battery.rs           ← Internal battery: presence, charge, external power (blocking)
+├── gpu/                 ← GPU load: one module per platform, and the busy time arithmetic they share
+├── background_read.rs   ← Calls that may never return, on a thread of their own with a time limit
+├── net_interfaces.rs    ← Which interfaces the network totals are made of
 ├── disk_temps/          ← Drive temperatures and per-drive thresholds: Linux hwmon via sysfs discovery, macOS internal SSD sensor
 ├── helpers.rs           ← Small pure helpers (disk filtering)
 ├── ws/
-│   ├── mod.rs           ← AppContext, IncomingMessage
+│   ├── mod.rs           ← AppContext, IncomingMessage, ClientStreams
 │   ├── connection.rs    ← Per-connection lifecycle: admission, handshake, static payloads, stream, keepalive
+│   ├── origin.rs        ← Which web pages may connect: the `Origin` check and its throttled log line
 │   ├── read.rs          ← Inbound message loop and request dispatch
+│   ├── process_stream.rs ← Forwards the process list to a connection that asked for it
 │   └── sink.rs          ← Shared, timeout-bounded outbound half of a socket
 ├── logfiles/            ← Recording, listing and replaying stat logs
 └── docker_mon/          ← Optional Docker container listing and log streaming
 ```
+
+`gpu_registry/` is a second crate in the workspace: the IOKit calls behind the macOS GPU load, and the only place with `unsafe` code ([§16](#16-security), rule 7).
 
 **Rules:**
 
@@ -199,22 +208,27 @@ Every outbound message carries a numeric `data_type`:
 
 | `data_type` | Payload | Sent |
 | --- | --- | --- |
-| `0` | `SystemData` — CPUs, disks, RAM, temperature sensors, optional `disks_temp_warning` | First message of every connection |
-| `1` | `SystemStats` — live readings, optional `disks_temperatures` (refreshed every `DISK_TEMP_INTERVAL`) | Every `STATS_INTERVAL` after `CLIENT_STREAM_DELAY` |
+| `0` | `SystemData` — CPUs, disks, RAM, temperature sensors, optional `disks_temp_warning`, `has_battery`, `gpus` (`{ name }` each, the name `null` when unknown) and `has_process_gpu` | First message of every connection |
+| `1` | `SystemStats` — live readings, optional `disks_temperatures` (refreshed every `DISK_TEMP_INTERVAL`), `battery` (every `BATTERY_INTERVAL`) and `gpu_usage` | Every `STATS_INTERVAL` after `CLIENT_STREAM_DELAY` |
 | `2` | `SystemInfo` — host description, uptime, Docker version | Second message of every connection |
-| `3` | Log list | Reply to `get_log_list` |
+| `3` | Log list, numbered from 0, oldest first | Reply to `get_log_list` |
 | `4` | Log data | Reply to `get_log_data` |
 | `5` | Container list | Reply to `get_containers` |
-| channel | `{ data_type: <channel>, log_line }` — container log line | While a container stream is active |
+| `6` | Process list — `order` (`cpu`, `ram` or `gpu`), `total` number of processes, how many of them are `unreadable` in this order, which are ranked last whatever they use, and up to `PROCESS_LIST_ROWS` `processes`, heaviest first, each with `pid`, `name`, `cpu`, `ram`, `run_time` and, with `has_process_gpu`, `gpu` | Every `PROCESS_INTERVAL` between `start_process_list` and `stop_process_list`, and at once when the order changes |
+| channel | `{ data_type: <channel>, log_line }` — container log line; the client chooses the channel, the front panel from 1000 upwards | While a container stream is active |
 
-Inbound messages are `{ "type": "<name>", "message": <u64> }` with types `start_log`, `get_log_list`, `get_log_data`, `get_containers`, `start_container_output`, `stop_container_output`.
+Inbound messages are `{ "type": "<name>", "message": <u64> }` with types `start_log`, `get_log_list`, `get_log_data`, `get_containers`, `start_container_output`, `stop_container_output`, `start_process_list` (`0` by CPU, `1` by RAM, `2` by GPU, ignored without `has_process_gpu`; a second one changes the order), `stop_process_list`.
+
+The first process list arrives about 1.3 s after `start_process_list`, or at once if another client is already being served. A failed read is retried after `PROCESS_INTERVAL` with the warm-up reads before it, so a first list can take about 5.5 s. A client should wait longer than that before it concludes that the engine does not know the request.
+
+The front panel numbers its container channels from `1000` upwards. Older ones used the container index written twice (`0`, `11`, `22`, `1010`). Neither gives a channel from `1` to `9`, so these values stay free for other messages.
 
 **Rules:**
 
 1. **This table is updated in the same change** that adds, removes or alters a message.
 2. **New `data_type` values must not collide** with existing ones or with the container channel range.
 3. **Message order is part of the contract**: `0` then `2` then, after the boot delay, `1`. The front-end builds its gauges from `0` and indexes later readings against it.
-4. **Positional arrays are part of the contract**: `disks_used_space[i]`, `disks_temperatures[i]` and `disks_temp_warning[i]` ↔ `disks_space[i]`, `temperatures[i]` ↔ `temp_sensors[i]`, for the life of the process. `null` marks a disk without a drive temperature; both drive-temperature fields are omitted when no disk has a sensor.
+4. **Positional arrays are part of the contract**: `disks_used_space[i]`, `disks_temperatures[i]` and `disks_temp_warning[i]` ↔ `disks_space[i]`, `temperatures[i]` ↔ `temp_sensors[i]`, `gpu_usage[i]` ↔ `gpus[i]`, for the life of the process. `null` marks a disk without a drive temperature; both drive-temperature fields are omitted when no disk has a sensor. `battery` follows the same pattern: `null` after a failed read, omitted (like `has_battery`) on a machine without a battery. `gpu_usage` holds `null` for a GPU without a reading and is omitted, like `gpus`, when no GPU can be read.
 5. **Field order is part of the contract where the front-end relies on it** (`SystemInfo` is laid out by key order). Don't reorder struct fields casually.
 6. **Stable sentinel values stay stable** (`DOCKER_UNAVAILABLE = "false"` is displayed verbatim).
 7. **Breaking changes** (removing/renaming a field, changing a type, unit, meaning or order) are made in lockstep with `front_panel` and use a `!` conventional commit so the release is a major bump.
@@ -241,18 +255,19 @@ let sampled = tokio::task::spawn_blocking(move || {
 **Rules:**
 
 1. All `sysinfo` refreshes, `WalkDir` scans, `which` lookups and `std::fs` calls run in `spawn_blocking` (or use `tokio::fs`).
-2. Never `std::thread::sleep` — use `tokio::time::sleep` / `interval`.
-3. Never hold a `std::sync::Mutex` guard across `.await`. Use `tokio::sync::Mutex` when a lock must span an await, and keep every critical section as short as possible — copy what you need out and drop the guard.
-4. Any lock that is held across I/O (the `ConnectionSink` write lock) must have both the acquisition and the I/O bounded by a timeout.
-5. `interval`s set `MissedTickBehavior` explicitly (`Delay` for sampling and keepalive) so a stall does not produce a burst of catch-up ticks.
-6. Atomics use the weakest *correct* ordering and a comment when the choice is non-obvious; flags guarding "only one at a time" use `compare_exchange`.
+2. A platform call that may never return (the battery library, a GPU driver) runs on a plain thread with a time limit, through `background_read`. The runtime waits for `spawn_blocking` tasks on exit, so there it would keep the engine from stopping.
+3. Never `std::thread::sleep` — use `tokio::time::sleep` / `interval`. The exception is a thread of its own behind `background_read`.
+4. Never hold a `std::sync::Mutex` guard across `.await`. Use `tokio::sync::Mutex` when a lock must span an await, and keep every critical section as short as possible — copy what you need out and drop the guard.
+5. Any lock that is held across I/O (the `ConnectionSink` write lock) must have both the acquisition and the I/O bounded by a timeout.
+6. `interval`s set `MissedTickBehavior` explicitly (`Delay` for sampling and keepalive) so a stall does not produce a burst of catch-up ticks.
+7. Atomics use the weakest *correct* ordering and a comment when the choice is non-obvious; flags guarding "only one at a time" use `compare_exchange`.
 
 ### Task Lifecycle
 
 1. **Every task is spawned through the shared `TaskTracker`** (`ctx.tracker.spawn`). Bare `tokio::spawn` is forbidden — untracked tasks escape graceful shutdown.
 2. **Every long-running task observes a `CancellationToken`** in a `tokio::select!` alongside its main await: the global `shutdown` token or a per-connection `child_token()`.
 3. **Every task has a defined end**: peer closed, cancellation, send failure, or its natural completion. No task may loop forever waiting on something that can never happen.
-4. **Cleanup is explicit and idempotent**: a closing connection cancels its token, stops all container streams (`StreamRegistry::stop_all`), sends a close frame, and releases its connection permit. Running cleanup twice must be harmless.
+4. **Cleanup is explicit and idempotent**: a closing connection cancels its token, stops all container streams and the process list (`ClientStreams::stop_all`), sends a close frame, and releases its connection permit. Running cleanup twice must be harmless.
 5. **Tasks do not panic** (see [Error Handling](#4-error-handling)). A task that finds shared state corrupted logs at `error` and cancels shutdown rather than continuing on bad data (as the sampler does).
 
 ### Graceful Shutdown
@@ -276,6 +291,8 @@ Every resource driven by clients has an explicit upper bound defined in `config.
 | Resource | Bound | Mechanism |
 | --- | --- | --- |
 | Concurrent connections | `MAX_CONNECTIONS` (32) | `Semaphore::try_acquire_owned`; excess refused before the handshake |
+| Handshake duration | `HANDSHAKE_TIMEOUT` (5 s) | `timeout` around the handshake; a silent client loses its slot |
+| Warnings about refused pages | One per `REFUSAL_LOG_INTERVAL` (60 s) | `RefusalLog` counts the rest |
 | Inbound message / frame size | `MAX_MESSAGE_SIZE` (64 KiB) | `WebSocketConfig` |
 | Read buffer per connection | `READ_BUFFER_SIZE` (4 KiB) | `WebSocketConfig`; allocated up front |
 | Outbound stats backlog per client | `BROADCAST_CAPACITY` (100) | `broadcast` channel drops oldest frames |
@@ -283,6 +300,8 @@ Every resource driven by clients has an explicit upper bound defined in `config.
 | Blocked send | `SEND_TIMEOUT` (30 s) | Lock acquisition and each send are timed out |
 | Dead peer | `PING_INTERVAL` × `MAX_MISSED_PONGS` | Keepalive loop cancels the connection |
 | Container streams | One per channel per connection | `StreamRegistry` refuses duplicates |
+| Process lists | One subscription per connection, `PROCESS_LIST_ROWS` (40) rows, names of `MAX_PROCESS_NAME_CHARS` (64) | `ProcessRequest` holds one order; `ProcessFeed` keeps only the newest list |
+| Container log line being reassembled | `MAX_CONTAINER_LINE_BYTES` (16 KiB) | `LineAssembler` forwards a longer line in pieces |
 | Concurrent recordings | One | `Recorder` `AtomicBool` guard |
 | Shutdown wait | `SHUTDOWN_GRACE` (10 s) | `timeout(tracker.wait())` |
 
@@ -304,12 +323,13 @@ The engine is a guest on the machine it measures.
 
 1. **Sample once, serialize once, broadcast `Arc`s.** Cost must be O(1) in the number of connected clients for sampling and serialization; per-client work is limited to sending an already-built frame.
 2. **Zero cost when idle.** The sampler skips all work while `receiver_count() == 0`. New periodic work must follow the same rule or justify why it can't.
-3. **Refresh only what is reported.** Never call `System::refresh_all()` or refresh processes — they walk every process on the host. Use targeted refreshes (`refresh_cpu_usage`, `refresh_memory`, `disks.refresh`, `networks.refresh`).
-4. **Expensive readings run on a slower cadence** (temperatures every `TEMP_INTERVAL`, drive temperatures every `DISK_TEMP_INTERVAL`) and cached values are reused in between. Cadences restart after an idle period so a new client never sees readings cached before it.
+3. **Refresh only what is reported.** Never call `System::refresh_all()`. Use targeted refreshes (`refresh_cpu_usage`, `refresh_memory`, `disks.refresh`, `networks.refresh`). Refreshing processes walks every process on the host (about 1 % of one core for 1100 processes on macOS at the 3 s interval) and, on Linux, every thread (about 2 % for 5000 of them), so only `processes::reader` does it, only while a client shows the process list, and only for CPU and memory.
+4. **Expensive readings run on a slower cadence** (temperatures every `TEMP_INTERVAL`, drive temperatures every `DISK_TEMP_INTERVAL`, the battery every `BATTERY_INTERVAL`) and cached values are reused in between. Cadences restart after an idle period so a new client never sees readings cached before it.
 5. **Probe static data once at startup** (`Topology`, `SystemInfoTemplate`, Docker version); refresh only the parts that change (uptime).
 6. **No O(n²) growth over time.** Long-running jobs must not re-read, re-parse or re-sort accumulated data on every iteration.
 7. **Avoid allocations and clones on the per-tick path**; pre-size collections (`Vec::with_capacity`) where the size is known.
 8. **Measure before optimizing and document why.** Performance-motivated code carries a comment with the reason and the measured cost (see `config::TEMP_INTERVAL`).
+9. **Never wake a sleeping device to measure it.** An AMD GPU is read only after `power/runtime_status` has shown that it is awake, and one that is idle and may sleep is left alone for as long as falling asleep takes (`gpu::amd`).
 
 ---
 
@@ -317,7 +337,7 @@ The engine is a guest on the machine it measures.
 
 ### Enumerate Once
 
-`topology::probe()` enumerates CPUs, disks and temperature sensors exactly once, and the resulting `HardwareHandles` are the only instances ever refreshed. `sysinfo` does not guarantee stable ordering across re-enumeration, and the front-end is positional, so **re-enumerating would silently attribute readings to the wrong gauge.** Hot-plugged hardware requires an engine restart; this is documented in the README and is the intended trade-off.
+`topology::probe()` enumerates CPUs, disks and temperature sensors exactly once (`main` looks for the battery and the GPUs before it, also once), and the resulting `HardwareHandles` are the only instances ever refreshed. `sysinfo` does not guarantee stable ordering across re-enumeration, and the front-end is positional, so **re-enumerating would silently attribute readings to the wrong gauge.** Hot-plugged hardware requires an engine restart; this is documented in the README and is the intended trade-off.
 
 ### Units
 
@@ -328,10 +348,17 @@ Units are part of the wire contract and are consistent per field:
 | `disks_space` | GB (10⁹ bytes) |
 | `disks_used_space` | MB (10⁶ bytes) |
 | `init_ram_total`, `ram_total`, `ram_used` | MB (10⁶ bytes) |
-| `network_received`, `network_transmitted` | KB (10³ bytes) since previous tick |
+| `network_received`, `network_transmitted` | KB (10³ bytes) since the previous reading, over the hardware interfaces (see `net_interfaces.rs`) |
+| `network_interval_ms` | ms between the two network readings, at least 1. Ticks come late on a busy machine, so clients divide by it to get a rate |
 | `cpu_usage` | percent per logical CPU |
 | `temperatures`, `critical`, `disks_temperatures`, `disks_temp_warning` | °C |
+| `battery.percent` | percent of full charge |
+| `gpu_usage` | percent of one GPU's time, 0–100 |
+| `processes[].gpu` | percent of one GPU's time, above 100 only with several GPUs |
 | `uptime` | seconds |
+| `processes[].cpu` | percent of one core (200 = two full cores), `null` when unknown |
+| `processes[].ram` | MB (10⁶ bytes), `null` when unknown. Resident memory on Linux, working set on Windows, memory footprint on macOS (the value Activity Monitor shows) |
+| `processes[].run_time` | seconds, `null` when unknown |
 
 **Rules:**
 
@@ -339,7 +366,8 @@ Units are part of the wire contract and are consistent per field:
 2. Never mix decimal and binary units within the payload.
 3. Hardware values are untrusted too: subtract with `saturating_sub`, filter non-finite floats (`NaN` serializes to `null` and breaks charts), and reject implausible readings (see `is_plausible_temperature`).
 4. Filter virtual and system filesystems (`tmpfs`, `overlay`, `devtmpfs`, `/boot`, snap mounts) and count a device mounted multiple times once.
-5. Missing hardware (no sensors, no disks) produces empty arrays and a `warn`, never an error or a panic.
+5. A value the engine has no right to read is sent as `null`, never as 0. On macOS that is the case for the CPU, memory and run time of other users' processes, on Windows for the CPU and run time of protected ones, whose memory is known. Both only without root or administrator rights. Exception: on Linux a process that has used no CPU time at all until now shows 0 once more in the first list after it gets busy, which `sysinfo` does not let us detect.
+6. Missing hardware (no sensors, no disks) produces empty arrays and a `warn`, never an error or a panic.
 
 ---
 
@@ -366,7 +394,7 @@ Units are part of the wire contract and are consistent per field:
 3. **Containers are addressed by a server-side index** refreshed on each `get_containers`; the client never supplies a container ID or name.
 4. **One Docker client** is created at startup and shared; don't open a connection per request.
 5. **Every log stream is cancellable** via its `CancellationToken`, registered in the connection's `StreamRegistry`, and removed when it ends by itself.
-6. **Log lines are forwarded, not interpreted or logged** by the engine; container output may contain secrets.
+6. **Log lines are forwarded, not interpreted or logged** by the engine; container output may contain secrets. TTY output, which the Docker client delivers in arbitrary chunks, is only reassembled into whole lines (`docker_mon::log_lines`).
 
 ---
 
@@ -376,6 +404,7 @@ Units are part of the wire contract and are consistent per field:
 | --- | --- | --- |
 | `WATCH_DOG_ADDR` | `0.0.0.0:8999` | Bind address |
 | `WATCH_DOG_LOG` (falls back to `RUST_LOG`) | `info` | Log level |
+| `WATCH_DOG_ALLOWED_ORIGINS` | none | Web origins accepted besides the panel's own page |
 
 **Rules:**
 
@@ -445,19 +474,19 @@ The engine uses the `log` facade with the minimal logger in `logging.rs`: timest
 
 ### Threat Model
 
-The engine exposes host telemetry to anyone who can reach its port. Accepted: read access to CPU/RAM/disk/network/temperature data, host name, OS/kernel versions, and Docker container names and logs for clients on the trusted LAN. **Not accepted**: any client gaining the ability to change the host, read arbitrary files, exhaust its resources, or reach it from outside the LAN by default.
+The engine exposes host telemetry to anyone who can reach its port. Accepted: read access to CPU/RAM/disk/network/temperature data, GPU models and load, host name, OS/kernel versions, process names with their PID, CPU, memory, GPU use and run time, and Docker container names and logs for clients on the trusted LAN. Command lines, arguments, paths, environments and user names of processes are never sent, logged or kept by the engine's own code. On macOS `sysinfo` itself reads arguments and environments to find a process's name and drops them, and the engine reads the program's path for its file name only. **Not accepted**: any client gaining the ability to change the host, read arbitrary files, exhaust its resources, or reach it from outside the LAN by default.
 
 ### Rules
 
 1. **Read-only surface.** No message type may execute commands, modify files outside `LOG_DIR`, change system state, or mutate Docker. Any future control feature requires authentication first.
 2. **Operators control exposure.** The bind address is configurable; documentation recommends `127.0.0.1` when remote access isn't needed, and firewalling port 8999 to the LAN otherwise. The engine must never be exposed to the internet.
 3. **Resource exhaustion is a security issue.** Every client-driven resource is bounded (see [Resource Bounds](#8-resource-bounds--websocket-discipline)).
-4. **Cross-site WebSocket hijacking**: browsers don't apply same-origin policy to WebSockets, so any web page a LAN user visits could connect to the engine. The handshake should validate the `Origin` header against the panel's origin (configurable).
+4. **Cross-site WebSocket hijacking**: browsers don't apply same-origin policy to WebSockets, so any web page a LAN user visits could connect to the engine. The handshake (`ws::origin`) therefore accepts a request with an `Origin` header only if its host and port equal those of the `Host` header, or if the origin is listed in `WATCH_DOG_ALLOWED_ORIGINS`; everything else gets a 403. Requests without an `Origin` do not come from a browser page and are accepted. The engine cannot see whether a proxy in front uses TLS, so a page on port 80 of the same host name counts as the panel on port 443.
 5. **No path traversal, no injection**: client input is only ever a lookup key (see [Input Validation](#5-input-validation)).
 6. **Least privilege**: the engine must work as an unprivileged user. Docker access requires membership in the `docker` group, which is root-equivalent; document it as an opt-in trade-off, never require it.
-7. **No `unsafe` code.** The crate should declare `#![forbid(unsafe_code)]`.
+7. **No `unsafe` code in the engine**, which declares `#![forbid(unsafe_code)]`. The one exception is the crate `gpu_registry`, because no usable crate reads the GPU load of macOS behind a safe interface. It holds IOKit calls and nothing else, apart from one Mach call in its tests; its interface is safe; every handle has one owning type that releases it; every `unsafe` block holds one operation and a `SAFETY` comment with the documented rule it relies on (Clippy enforces both). Any change to it is reviewed for safety on its own. Its tests count handles, but not Core Foundation objects, so every review also runs them under `leaks`, on a Mac with a GPU: `cargo test -p gpu_registry --no-run`, then `leaks --atExit -- <the printed test binary> --test-threads=1`, which has to report 0 leaks. A new use of `unsafe` needs the same conditions and a decision by the owner.
 8. **Error messages sent to clients are generic**; OS errors, paths and stack details stay in server logs.
-9. **Dependencies are audited** with `cargo audit --deny unsound`, daily and on every change, and kept current for security fixes.
+9. **Dependencies are audited** with `cargo audit --deny unsound`, weekly and on every change, and kept current for security fixes.
 
 ---
 
@@ -481,8 +510,8 @@ Supported targets: **Linux x86_64** (primary — headless servers), **Windows x8
 
 1. **Minimal dependencies.** Every new crate needs a reason the standard library or an existing dependency can't cover. Prefer well-maintained, widely used crates; enable only the features you use.
 2. **`Cargo.lock` is committed** and CI builds with `--locked`.
-3. **Formatting**: `cargo fmt` clean — no exceptions.
-4. **Linting**: `cargo clippy --locked --all-targets -- -D warnings` clean. `#[allow(clippy::...)]` only with a comment explaining why.
+3. **Formatting**: `cargo fmt --all` clean — no exceptions.
+4. **Linting**: `cargo clippy --locked --workspace --all-targets -- -D warnings` clean. `#[allow(clippy::...)]` only with a comment explaining why.
 5. **Edition 2021**, stable toolchain only; no nightly features. The version is pinned in `rust-toolchain.toml` and bumped on purpose, so a new Rust release cannot break CI.
 6. Upgrading `sysinfo`, `tokio-tungstenite` or `bollard` across a major version is its own change, reviewed for behavior changes (ordering, units, defaults).
 
@@ -498,9 +527,9 @@ Supported targets: **Linux x86_64** (primary — headless servers), **Windows x8
 4. **Use explicit assertions** (`assert_eq!`, `assert!(matches!(..))`). `.expect("why this can't fail")` is allowed in tests; bare `.unwrap()` is not.
 5. **One logical behavior per test, with a descriptive name**: `registry_refuses_a_duplicate_channel`, not `test_registry`.
 6. **Every bug fix adds a regression test** that fails without the fix.
-7. **Protocol-level integration tests** cover the connection lifecycle over a real local socket (`ws::connection::tests`): first message is `data_type` 0, then 2; oversize messages are rejected; the connection limit is enforced; shutdown sends a close frame. Changes to the lifecycle extend them.
+7. **Protocol-level integration tests** cover the connection lifecycle over a real local socket (`ws::connection::tests`): first message is `data_type` 0, then 2; oversize messages are rejected; the connection limit is enforced; foreign pages get a 403 and silent clients are dropped; shutdown sends a close frame. Changes to the lifecycle extend them.
 8. **Tests are deterministic**: no dependence on the host's real hardware values, wall-clock timing, or network. Use `tokio::time::pause()` for time-based logic.
-9. **`cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked` pass before every commit.**
+9. **`cargo fmt --all --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings` and `cargo test --locked --workspace` pass before every commit.**
 
 ---
 
@@ -542,16 +571,14 @@ Places where the current code does not yet meet these rules. Fix them opportunis
 
 1. **Unbounded recording duration**: `start_log`'s `duration_in_hours` (client `u64`) is multiplied by 3600 unchecked in `logfiles::recorder::run` — overflow panics in debug and wraps in release. Enforce a maximum duration and use `checked_mul` ([§5](#5-input-validation), [§11](#11-file-system--recorded-logs)).
 2. **Truncating casts of client input**: `incoming.message as u32` in `ws::read` for `get_log_data` and `stop_container_output`. Use `u32::try_from` ([§5](#5-input-validation)).
-3. **Container channel collides with `data_type` 0**: container index 0 encodes to channel 0, the same value as the `SystemData` message ([§6](#6-wire-protocol-contract), rule 2).
+3. **Container channels are not checked**: a client can ask for a channel that equals another `data_type` ([§6](#6-wire-protocol-contract), rule 2). Front panels before the channels from 1000 did so for container 0.
 4. **Non-atomic log writes**: `write_json` truncates and rewrites the target file in place; a crash mid-write corrupts the recording ([§11](#11-file-system--recorded-logs)).
-5. **No `Origin` validation** on the WebSocket handshake ([§16](#16-security), rule 4).
-6. **No `#![forbid(unsafe_code)]`** at the crate root ([§16](#16-security)).
-7. **Committed runtime data**: `engine/log_2024-12-28_*.json` are old recorded logs in the source tree ([§20](#20-version-control--releases), rule 4).
-8. **Log retention**: nothing limits the number or total size of files in `LOG_DIR`.
-9. **Unmaintained `chrono`**: RUSTSEC-2026-0543 covers every version and suggests `jiff` or `time`. It has no known vulnerability. Replace it in `logging` and `logfiles::recorder` as its own change, keeping the timestamp formats ([§18](#18-dependencies--toolchain), rule 1).
-10. **Yanked `pin-project-lite` 0.2.16** in `Cargo.lock`: it has no known vulnerability. Run `cargo update -p pin-project-lite` once 0.2.19 is 7 days old, from 2026-12-09. Dependabot's version updates do not cover transitive crates ([§18](#18-dependencies--toolchain)).
-11. **`sysinfo` is held at 0.32**: from 0.33 on it merges temperature sensors that share a label, so of two identical NVMe drives only one is read and an overheating one can go unnoticed. `Components::refresh` and `Disks::refresh` also re-enumerate there, which [§10](#10-hardware-topology--measurements) forbids. Before upgrading, read the Linux hwmon sensors directly and refresh the remaining `Disk` and `Component` entries one by one. Dependabot ignores these versions until then.
+5. **DNS rebinding passes the `Origin` check** ([§16](#16-security), rule 4): a hostile site that points its own name at this machine after its page has loaded sends an `Origin` and a `Host` that agree, on the panel's port 9000 as well as on the engine's port 8999. Closing it means accepting only known host names, which breaks the panel for everyone who uses their own domain until they list it.
+6. **Committed runtime data**: `engine/log_2024-12-28_*.json` are old recorded logs in the source tree ([§20](#20-version-control--releases), rule 4).
+7. **Log retention**: nothing limits the number or total size of files in `LOG_DIR`.
+8. **Unmaintained `chrono`**: RUSTSEC-2026-0543 covers every version and suggests `jiff` or `time`. It has no known vulnerability. Replace it in `logging` and `logfiles::recorder` as its own change, keeping the timestamp formats ([§18](#18-dependencies--toolchain), rule 1).
+9. **`sysinfo` is held at 0.32**: from 0.33 on it merges temperature sensors that share a label, so of two identical NVMe drives only one is read and an overheating one can go unnoticed. `Components::refresh` and `Disks::refresh` also re-enumerate there, which [§10](#10-hardware-topology--measurements) forbids. Before upgrading, read the Linux hwmon sensors directly and refresh the remaining `Disk` and `Component` entries one by one. Dependabot ignores these versions until then.
 
 ---
 
-**Last Updated**: 2026-12-03
+**Last Updated**: 2027-01-02

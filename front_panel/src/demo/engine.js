@@ -9,6 +9,7 @@ import { RecordingStore } from "./recordings.js";
  * @typedef {object} SimulatedConnection
  * @property {(frame: object) => void} reply
  * @property {import("./containers.js").ContainerStreams} streams
+ * @property {import("./processes.js").ProcessListStream} processes
  */
 
 /**
@@ -47,12 +48,25 @@ export class SimulatedEngine {
                 connection.streams.start(message),
             [REQUEST_TYPE.STOP_CONTAINER_OUTPUT]: (channel, connection) =>
                 connection.streams.stop(channel),
+            [REQUEST_TYPE.START_PROCESS_LIST]: (message, connection) =>
+                connection.processes.start(message),
+            [REQUEST_TYPE.STOP_PROCESS_LIST]: (_message, connection) => connection.processes.stop(),
         });
     }
 
     /** A source for per-connection randomness, derived from the engine's seed. */
     forkRandom() {
         return this.#random.fork();
+    }
+
+    /** Seconds since the start of the machine, as the specifications show it. */
+    get uptime() {
+        return this.#machine.uptime;
+    }
+
+    /** The present load of the machine, as the gauges show it. */
+    get load() {
+        return this.#machine.load;
     }
 
     /** The frames the engine sends right after a handshake: topology, then system info. */
