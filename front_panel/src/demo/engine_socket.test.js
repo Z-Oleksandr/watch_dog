@@ -21,8 +21,9 @@ import {
 } from "./engine_socket.js";
 import { Random } from "./random.js";
 
-function connect() {
-    const SocketClass = createSimulatedSocketClass(new SimulatedEngine({ random: new Random(3) }));
+function connect(seed = 3) {
+    const engine = new SimulatedEngine({ random: new Random(seed) });
+    const SocketClass = createSimulatedSocketClass(engine);
     const socket = new SocketClass(DEMO_SOCKET_URL);
     const frames = [];
     const events = [];
@@ -138,6 +139,36 @@ describe("SimulatedEngineSocket", () => {
         socket.send(encodeRequest(REQUEST_TYPE.STOP_PROCESS_LIST, 0));
         vi.advanceTimersByTime(REPLY_DELAY_MS + 10 * PROCESS_LIST_INTERVAL_MS);
         expect(lists()).toBe(1);
+    });
+
+    it.each([1, 2, 3, 4, 5])("lets_processes_age_with_the_uptime_with_seed_%s", (seed) => {
+        const { socket, frames } = connect(seed);
+        const listFor = (ms) => {
+            socket.send(encodeRequest(REQUEST_TYPE.START_PROCESS_LIST, 1));
+            vi.advanceTimersByTime(ms);
+            socket.send(encodeRequest(REQUEST_TYPE.STOP_PROCESS_LIST, 0));
+        };
+        vi.advanceTimersByTime(OPEN_DELAY_MS);
+        listFor(STREAM_DELAY_MS + 5 * PROCESS_LIST_INTERVAL_MS);
+        vi.advanceTimersByTime(600 * TICK_MS);
+        listFor(5 * PROCESS_LIST_INTERVAL_MS);
+
+        const starts = new Map();
+        let uptime = 0;
+        let lists = 0;
+        for (const frame of frames) {
+            uptime = frame.uptime ?? uptime;
+            if (frame.data_type !== DATA_TYPE.PROCESS_LIST) continue;
+            lists += 1;
+            for (const { pid, run_time } of frame.processes) {
+                const startedAt = uptime - run_time;
+                expect(run_time).toBeGreaterThanOrEqual(0);
+                expect(startedAt).toBeGreaterThanOrEqual(0);
+                expect(startedAt).toBe(starts.get(pid) ?? startedAt);
+                starts.set(pid, startedAt);
+            }
+        }
+        expect(lists).toBeGreaterThan(6);
     });
 
     it("refuses_to_send_while_connecting", () => {
